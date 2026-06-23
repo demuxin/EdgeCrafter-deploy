@@ -411,9 +411,6 @@ class ViTAdapter(nn.Module):
         self.patch_size = patch_size
         self.num_levels = num_levels
         
-        if num_levels != 3:
-            raise NotImplementedError("Only support num_levels=3 for ViTAdapter now.")
-
         self.proj_dim = [proj_dim] * num_levels if proj_dim is not None else [embed_dim]
 
         self.projector = nn.ModuleList([ConvNormLayer_fuse(embed_dim, dim, kernel_size=1, stride=1) for dim in self.proj_dim])
@@ -485,7 +482,7 @@ class ViTAdapter(nn.Module):
         proj_feats = []
         fused_feats = fused_feats.transpose(1, 2).contiguous().view(bs, -1, H_c, W_c)  # [B, D, H, W]
         for i in range(self.num_levels):
-            scale = 2 ** (1 - i)
+            scale = 2 ** (self.num_levels - 2 - i)
             resize_H = int(H_c * scale)
             resize_W = int(W_c * scale)
             feature = F.interpolate(fused_feats, size=[resize_H, resize_W], mode="bilinear", align_corners=False)

@@ -11,10 +11,19 @@ https://github.com/facebookresearch/detr/blob/main/util/box_ops.py
 """
 
 
+import os
+
 import torch
 import torch.nn.functional as F
 from torch import Tensor
 from torchvision.ops.boxes import box_area
+
+
+def _maybe_script(fn):
+    # TorchScript compilation can crash on some PyTorch builds during module import.
+    if os.environ.get("EDGECRAFTER_ENABLE_TORCHSCRIPT_LOSSES") == "1":
+        return torch.jit.script(fn)
+    return fn
 
 
 def box_cxcywh_to_xyxy(x):
@@ -118,9 +127,7 @@ def batch_dice_loss(inputs: torch.Tensor, targets: torch.Tensor):
     return loss
 
 
-batch_dice_loss_jit = torch.jit.script(
-    batch_dice_loss
-)  # type: torch.jit.ScriptModule
+batch_dice_loss_jit = _maybe_script(batch_dice_loss)
 
 
 
@@ -151,6 +158,4 @@ def batch_sigmoid_ce_loss(inputs: torch.Tensor, targets: torch.Tensor):
     return loss / hw
 
 
-batch_sigmoid_ce_loss_jit = torch.jit.script(
-    batch_sigmoid_ce_loss
-)  # type: torch.jit.ScriptModule
+batch_sigmoid_ce_loss_jit = _maybe_script(batch_sigmoid_ce_loss)

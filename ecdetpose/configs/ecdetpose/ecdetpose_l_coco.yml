@@ -1,0 +1,19 @@
+__include__: [
+  'ecdetpose.yml',
+]
+
+output_dir: outputs/ecdetpose_l
+
+evaluator:
+  type: CocoEvaluator
+  iou_types: ['keypoints', ]
+
+val_dataloader:
+  dataset:
+    img_folder: /code/EdgeCrafter/dataset/coco2017/coco-pose/images/val2017
+    ann_file: /code/EdgeCrafter/dataset/coco2017/coco-pose/annotations/person_keypoints_val2017.json
+    require_keypoints: True
+
+shared_init: det
+det_tuning: /code/EdgeCrafter/checkpoints/ecdet_l.pth
+pose_tuning: /code/EdgeCrafter/checkpoints/ecpose_l.pth

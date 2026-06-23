@@ -1,0 +1,76 @@
+__include__: [
+  'ecdet_l_person_car_animal_85.yml',
+]
+
+output_dir: outputs/ecdet_l_person_car_animal_85_loss_tune_v3
+
+# Small-object recall/confidence focused tuning on sample_10.
+# v2 improved global AP and weighted metrics but underperformed the baseline on
+# COCO-small and minSize map25-70, so this variant restores stronger class
+# matching and backs off the localization-heavy bias.
+
+eval_spatial_size: [416, 768]
+
+ECTransformer:
+  num_queries: 300
+
+PostProcessor:
+  num_top_queries: 300
+
+train_dataloader:
+  dataset:
+    img_folder: /code/EdgeCrafter/dataset/person_car_animal/train
+    ann_file: /code/EdgeCrafter/dataset/person_car_animal/annotations/train_85class_coco.json
+    transforms:
+    # 降低 Mosaic/Mixup/裁剪的破坏性，避免小目标被拼接、裁剪、混合后变得更小或语义更混乱。
+    # output_size: 208 配合最终 [416,768]，相当于仍保留一定多尺度和上下文扰动，但不再像原始 COCO 训练那么激进。
+      ops:
+        - {type: Mosaic, output_size: 208, rotation_range: 5, translation_range: [0.05, 0.05], scaling_range: [0.8, 1.3], fill_value: 0, max_cached_images: 50, random_pop: True}
+        - {type: RandomPhotometricDistort, p: 0.35}
+        - {type: RandomZoomOut, fill: 0, p: 0.1}
+        - {type: RandomIoUCrop, min_scale: 0.6, p: 0.25}
+        - {type: SanitizeBoundingBoxes, min_size: 1}
+        - {type: RandomHorizontalFlip}
+        - {type: Resize, size: [416, 768]}
+        - {type: SanitizeBoundingBoxes, min_size: 1}
+        - {type: ConvertPILImage, dtype: 'float32', scale: True}
+        - {type: Normalize, mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]}
+        - {type: ConvertBoxes, fmt: 'cxcywh', normalize: True}
+      mosaic_epoch: 10
+      mosaic_prob: 0.25
+      stop_epoch: 78
+  collate_fn:
+    mixup_prob: 0.0
+    mixup_epoch: 0
+
+val_dataloader:
+  dataset:
+    img_folder: /code/EdgeCrafter/dataset/person_car_animal/val
+    ann_file: /code/EdgeCrafter/dataset/person_car_animal/annotations/val_85class_coco.json
+    transforms:
+      ops:
+        - {type: Resize, size: [416, 768]}
+        - {type: ConvertPILImage, dtype: 'float32', scale: True}
+        - {type: Normalize, mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]}
+
+
+# v3 相比原始略微提高分类损失和匹配中的分类权重，降低匹配阶段对 bbox/GIoU 的过度依赖。
+# 直觉上，小目标框本来就容易有定位抖动，如果匹配过度看框位置，可能导致正样本匹配不稳定；
+# 提高 cost_class 可以让类别置信度更参与匹配，提升整体排序和业务 weighted 指标。
+ECCriterion:
+  # 默认:
+  # weight_dict: {loss_mal: 1, loss_bbox: 5, loss_giou: 2, loss_fgl: 0.15, loss_ddf: 1.5}
+  # matcher:
+  #   weight_dict: {cost_class: 2, cost_bbox: 5, cost_giou: 2}
+  weight_dict: {loss_mal: 1.15, loss_bbox: 5.2, loss_giou: 2.0, loss_fgl: 0.15, loss_ddf: 1.5}
+  gamma: 1.5
+  alpha: 0.75
+  matcher:
+    weight_dict: {cost_class: 2.6, cost_bbox: 4.8, cost_giou: 1.8}
+    alpha: 0.25
+    gamma: 2.0
+
+epochs: 80
+warmup_iter: 1000
+flat_epoch: 10
+lr_gamma: 0.5

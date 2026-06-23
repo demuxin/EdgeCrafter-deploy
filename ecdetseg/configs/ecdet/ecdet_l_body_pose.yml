@@ -1,0 +1,98 @@
+__include__: [
+  'ecdet_l.yml',
+]
+
+output_dir: outputs/ecdet_l_body_pose
+
+# Finetune from the released ECDet-L checkpoint on 8x L40S.
+# This setup trades some of the very strong scratch-style augmentations
+# for a larger global batch and a milder schedule that converges faster.
+
+evaluator:
+  type: CocoEvaluator
+  iou_types: ['bbox', ]
+  verbose: True
+
+num_classes: 10
+# remap_mscoco_category: False 很关键，否则类别 id 可能按 COCO 映射错位。
+remap_mscoco_category: False
+
+eval_spatial_size: [416, 768]
+
+train_dataloader:
+  total_batch_size: 48
+  num_workers: 8
+  dataset:
+    type: CocoDetection
+    img_folder: /code/EdgeCrafter/dataset/body_pose
+    ann_file: /code/EdgeCrafter/dataset/body_pose/annotations_detection/instances_train.json
+    return_masks: False
+    transforms:
+      type: Compose
+      ops:
+        - {type: Mosaic, output_size: 320, rotation_range: 10, translation_range: [0.1, 0.1], scaling_range: [0.5, 1.5], fill_value: 0, max_cached_images: 50, random_pop: True}
+        - {type: RandomPhotometricDistort, p: 0.5}
+        - {type: RandomZoomOut, fill: 0}
+        - {type: RandomIoUCrop, p: 0.8}
+        - {type: SanitizeBoundingBoxes, min_size: 1}
+        - {type: RandomHorizontalFlip}
+        - {type: Resize, size: [416, 768]}
+        - {type: SanitizeBoundingBoxes, min_size: 1}
+        - {type: ConvertPILImage, dtype: 'float32', scale: True}
+        - {type: Normalize, mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]}
+        - {type: ConvertBoxes, fmt: 'cxcywh', normalize: True}
+      policy: stop_epoch
+      mosaic_epoch: 12
+      mosaic_prob: 0.5
+      stop_epoch: 34
+      remove_ops: ['Mosaic', 'RandomPhotometricDistort', 'RandomZoomOut', 'RandomIoUCrop']
+  collate_fn:
+    type: BatchImageCollateFunction
+    mixup_prob: 0.2
+    mixup_epoch: 12
+
+val_dataloader:
+  total_batch_size: 48
+  num_workers: 8
+  dataset:
+    type: CocoDetection
+    img_folder: /code/EdgeCrafter/dataset/body_pose
+    ann_file: /code/EdgeCrafter/dataset/body_pose/annotations_detection/instances_val.json
+    return_masks: False
+    transforms:
+      type: Compose
+      ops:
+        - {type: Resize, size: [416, 768]}
+        - {type: ConvertPILImage, dtype: 'float32', scale: True}
+        - {type: Normalize, mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]}
+      policy: default
+
+# 学习率调整是从 ecdet_l.pth 预训练权重 finetune 的思路。更大 batch 让梯度更稳；训练 80 epoch 给自定义数据更多适配时间；
+# warmup 减半让微调更快进入有效学习；主干学习率也从 5e-6 提到 1e-5，让 backbone 对你的监控/道路域稍微多适配一些。
+optimizer:
+  type: AdamW
+  params:
+    -
+      params: '^(?=.*.backbone)(?!.*(?:norm|bn|bias)).*$'
+      lr: 0.00001
+    -
+      params: '^(?=.*.backbone)(?=.*(?:norm|bn|bias)).*$'
+      lr: 0.00001
+      weight_decay: 0.0
+    -
+      params: '^(?!.*\.backbone)(?=.*(?:norm|bn|bias)).*$'
+      weight_decay: 0.0
+  lr: 0.001
+  betas: [0.9, 0.999]
+  weight_decay: 0.000125
+
+epochs: 80
+warmup_iter: 1000
+lr_gamma: 0.5
+
+print_freq: 200
+checkpoint_freq: 2
+sync_bn: True
+use_amp: True
+use_ema: True
+clip_max_norm: 0.1

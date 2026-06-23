@@ -1,0 +1,19 @@
+__include__: [
+  'ecdet_l_person_car_animal_85_loss_tune_v3.yml',
+]
+
+output_dir: outputs/ecdet_l_person_car_animal_85_loss_tune_v4
+
+# Loss/matcher-only refinement from v3.
+# Keep dataset, input size [416, 768], 3-level decoder and 300 queries fixed.
+# v3 improved global AP but lost small-object stability late in training; this
+# variant nudges assignment/class confidence up while keeping localization close.
+
+ECCriterion:
+  weight_dict: {loss_mal: 1.2, loss_bbox: 5.0, loss_giou: 2.0, loss_fgl: 0.15, loss_ddf: 1.5}
+  gamma: 1.5
+  alpha: 0.75
+  matcher:
+    weight_dict: {cost_class: 2.8, cost_bbox: 4.5, cost_giou: 1.8}
+    alpha: 0.25
+    gamma: 2.0

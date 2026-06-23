@@ -5,9 +5,19 @@ __pycache__/
 
 # C extensions
 *.so
+/ecdetseg/*.txt
+/ecdetpose/*.txt
+
+*.jpg
+*.png
+map/
 
 # Distribution / packaging
 .Python
+.codex*
+.claude
+/dataset
+output/
 build/
 develop-eggs/
 dist/

@@ -1,0 +1,31 @@
+version: '3.9'
+
+services:
+  dimatic:
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
+    image: "sun/train_edgecrafter:latest"  # 使用构建好的镜像
+    container_name: edgecrafter
+    
+    volumes:
+      - /data/sun/EdgeCrafter:/code/EdgeCrafter  # 挂载本地的 app 目录到容器内
+      - /data/sun/.claude:/code/EdgeCrafter/.claude  # 挂载本地的 .claude 目录到容器内
+      - /data/sun/.codex:/code/EdgeCrafter/.codex  # 挂载本地的 .codex 目录到容器内
+      - /data/dataset:/code/EdgeCrafter/dataset
+
+    environment:  # 改为 environment
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      - NVIDIA_VISIBLE_DEVICES=all
+    # entrypoint: ["/bin/bash"]
+    
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [gpu]
+              # device_ids: ["0"]
+              driver: nvidia
+
+    # command: ["/bin/bash"]  # 容器启动时执行的命令
+    command: ["tail", "-f", "/dev/null"]  # 使容器保持运行状态

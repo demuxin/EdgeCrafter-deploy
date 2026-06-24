@@ -7,6 +7,7 @@ services:
     #   dockerfile: Dockerfile
     image: "sun/train_edgecrafter:latest"  # 使用构建好的镜像
     container_name: edgecrafter
+    shm_size: 16g
     
     volumes:
       - /data/sun/EdgeCrafter:/code/EdgeCrafter  # 挂载本地的 app 目录到容器内

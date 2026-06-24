@@ -11,6 +11,7 @@ __pycache__/
 .codex
 .claude
 /dataset
+output/
 build/
 develop-eggs/
 dist/

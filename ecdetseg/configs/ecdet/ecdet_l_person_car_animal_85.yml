@@ -1,0 +1,95 @@
+__include__: [
+  'ecdet_l.yml',
+]
+
+output_dir: outputs/ecdet_l_person_car_animal_85
+
+# Finetune from the released ECDet-L checkpoint on 8x L40S.
+# This setup trades some of the very strong scratch-style augmentations
+# for a larger global batch and a milder schedule that converges faster.
+
+evaluator:
+  type: CocoEvaluator
+  iou_types: ['bbox', ]
+  verbose: True
+
+num_classes: 85
+remap_mscoco_category: False
+
+eval_spatial_size: [640, 640]
+
+train_dataloader:
+  total_batch_size: 128
+  num_workers: 8
+  dataset:
+    type: CocoDetection
+    img_folder: /code/EdgeCrafter/dataset/person_car_animal/train
+    ann_file: /code/EdgeCrafter/dataset/person_car_animal/annotations/train_85class_coco.json
+    return_masks: False
+    transforms:
+      type: Compose
+      ops:
+        - {type: Mosaic, output_size: 320, rotation_range: 10, translation_range: [0.1, 0.1], scaling_range: [0.5, 1.5], fill_value: 0, max_cached_images: 50, random_pop: True}
+        - {type: RandomPhotometricDistort, p: 0.5}
+        - {type: RandomZoomOut, fill: 0}
+        - {type: RandomIoUCrop, p: 0.8}
+        - {type: SanitizeBoundingBoxes, min_size: 1}
+        - {type: RandomHorizontalFlip}
+        - {type: Resize, size: [640, 640]}
+        - {type: SanitizeBoundingBoxes, min_size: 1}
+        - {type: ConvertPILImage, dtype: 'float32', scale: True}
+        - {type: Normalize, mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]}
+        - {type: ConvertBoxes, fmt: 'cxcywh', normalize: True}
+      policy: stop_epoch
+      mosaic_epoch: 12
+      mosaic_prob: 0.5
+      stop_epoch: 34
+      remove_ops: ['Mosaic', 'RandomPhotometricDistort', 'RandomZoomOut', 'RandomIoUCrop']
+  collate_fn:
+    type: BatchImageCollateFunction
+    mixup_prob: 0.2
+    mixup_epoch: 12
+
+val_dataloader:
+  total_batch_size: 128
+  num_workers: 8
+  dataset:
+    type: CocoDetection
+    img_folder: /code/EdgeCrafter/dataset/person_car_animal/val
+    ann_file: /code/EdgeCrafter/dataset/person_car_animal/annotations/val_85class_coco.json
+    return_masks: False
+    transforms:
+      type: Compose
+      ops:
+        - {type: Resize, size: [640, 640]}
+        - {type: ConvertPILImage, dtype: 'float32', scale: True}
+        - {type: Normalize, mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]}
+      policy: default
+
+optimizer:
+  type: AdamW
+  params:
+    -
+      params: '^(?=.*.backbone)(?!.*(?:norm|bn|bias)).*$'
+      lr: 0.00001
+    -
+      params: '^(?=.*.backbone)(?=.*(?:norm|bn|bias)).*$'
+      lr: 0.00001
+      weight_decay: 0.0
+    -
+      params: '^(?!.*\.backbone)(?=.*(?:norm|bn|bias)).*$'
+      weight_decay: 0.0
+  lr: 0.001
+  betas: [0.9, 0.999]
+  weight_decay: 0.000125
+
+epochs: 36
+warmup_iter: 1000
+lr_gamma: 0.5
+
+print_freq: 200
+checkpoint_freq: 2
+sync_bn: True
+use_amp: True
+use_ema: True
+clip_max_norm: 0.1

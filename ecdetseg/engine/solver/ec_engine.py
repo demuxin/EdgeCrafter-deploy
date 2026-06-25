@@ -25,6 +25,7 @@ _ASYNC_STYLE_IOUS = torch.linspace(0.25, 0.7, 10)
 _ASYNC_STYLE_SCORE_THRESHOLD = 0.25
 _SMALL_OBJECT_AREA = 30 ** 2
 _MEDIUM_OBJECT_AREA = 100 ** 2
+_INFERENCE_WARMUP_BATCHES = 5
 
 
 def _to_eval_tensor(rows, width):
@@ -462,6 +463,12 @@ def evaluate(model: torch.nn.Module, criterion: torch.nn.Module, postprocessor, 
 
     metric_logger = MetricLogger(delimiter="  ")
     async_style_records = []
+    inference_time_total = 0.0
+    forward_time_total = 0.0
+    post_time_total = 0.0
+    num_images_total = 0
+    num_batches_total = 0
+    warmup_batches_skipped = 0
     # metric_logger.add_meter('class_error', SmoothedValue(window_size=1, fmt='{value:.2f}'))
     header = 'Test:'
 
@@ -474,11 +481,40 @@ def evaluate(model: torch.nn.Module, criterion: torch.nn.Module, postprocessor, 
         samples = samples.to(device)
         targets = [{k: v.to(device) for k, v in t.items()} for t in targets]
 
+        batch_size = len(targets)
+
+        start_time = dist_utils.sync_time()
         outputs = model(samples)
+        forward_end_time = dist_utils.sync_time()
 
         orig_target_sizes = torch.stack([t["orig_size"] for t in targets], dim=0)
 
         results = postprocessor(outputs, orig_target_sizes)
+        post_end_time = dist_utils.sync_time()
+
+        forward_time = forward_end_time - start_time
+        post_time = post_end_time - forward_end_time
+        inference_time = post_end_time - start_time
+
+        if warmup_batches_skipped < _INFERENCE_WARMUP_BATCHES:
+            warmup_batches_skipped += 1
+        else:
+            if 'infer_total_ms_per_img' not in metric_logger.meters:
+                metric_logger.add_meter('infer_total_ms_per_img', SmoothedValue(window_size=1, fmt='{value:.2f}'))
+                metric_logger.add_meter('forward_ms_per_img', SmoothedValue(window_size=1, fmt='{value:.2f}'))
+                metric_logger.add_meter('post_ms_per_img', SmoothedValue(window_size=1, fmt='{value:.2f}'))
+
+            forward_time_total += forward_time
+            post_time_total += post_time
+            inference_time_total += inference_time
+            num_images_total += batch_size
+            num_batches_total += 1
+
+            metric_logger.update(
+                infer_total_ms_per_img=inference_time * 1000.0 / max(batch_size, 1),
+                forward_ms_per_img=forward_time * 1000.0 / max(batch_size, 1),
+                post_ms_per_img=post_time * 1000.0 / max(batch_size, 1),
+            )
 
         # if 'segm' in postprocessor.keys():
         #     target_sizes = torch.stack([t["size"] for t in targets], dim=0)
@@ -496,6 +532,39 @@ def evaluate(model: torch.nn.Module, criterion: torch.nn.Module, postprocessor, 
         coco_evaluator.synchronize_between_processes()
 
     # accumulate predictions from all images
+    gathered_inference = dist_utils.all_gather({
+        'inference_time_total': inference_time_total,
+        'forward_time_total': forward_time_total,
+        'post_time_total': post_time_total,
+        'num_images_total': num_images_total,
+        'num_batches_total': num_batches_total,
+        'warmup_batches_skipped': warmup_batches_skipped,
+    })
+
+    if dist_utils.is_main_process():
+        total_images = sum(item['num_images_total'] for item in gathered_inference)
+        total_batches = sum(item['num_batches_total'] for item in gathered_inference)
+        total_forward_time = sum(item['forward_time_total'] for item in gathered_inference)
+        total_post_time = sum(item['post_time_total'] for item in gathered_inference)
+        total_inference_time = sum(item['inference_time_total'] for item in gathered_inference)
+        total_warmup_batches = sum(item['warmup_batches_skipped'] for item in gathered_inference)
+
+        print('\n### Inference Timing ###')
+        print(f'warmup_batches_skipped: {total_warmup_batches} (per-rank limit: {_INFERENCE_WARMUP_BATCHES})')
+
+        if total_images > 0:
+            mean_forward_ms = total_forward_time * 1000.0 / total_images
+            mean_post_ms = total_post_time * 1000.0 / total_images
+            mean_infer_ms = total_inference_time * 1000.0 / total_images
+            fps = total_images / total_inference_time if total_inference_time > 0 else 0.0
+
+            print(f'images: {total_images}, timed_batches: {total_batches}')
+            print(f'forward: {mean_forward_ms:.3f} ms/image')
+            print(f'postprocess: {mean_post_ms:.3f} ms/image')
+            print(f'end-to-end inference: {mean_infer_ms:.3f} ms/image, {fps:.3f} FPS')
+        else:
+            print('No batches remained after warmup; timing metrics were not computed.')
+
     if coco_evaluator is not None:
         coco_evaluator.accumulate()
         coco_evaluator.summarize()

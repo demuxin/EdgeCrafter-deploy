@@ -179,8 +179,14 @@ class YAMLConfig(BaseConfig):
     def reset_cfg(self):
         """reset tranforms size according to input size, and check stop_epoch for training transforms.
         """
-        input_size = self.yaml_cfg['eval_spatial_size'][0]
-        
+        eval_spatial_size = self.yaml_cfg['eval_spatial_size']
+        if isinstance(eval_spatial_size, int):
+            resize_size = (eval_spatial_size, eval_spatial_size)
+        else:
+            assert len(eval_spatial_size) == 2, \
+                '`eval_spatial_size` should be an int or [height, width]'
+            resize_size = tuple(eval_spatial_size)
+
         def simple_glom(data, path):
             for key in path.split("."):
                 data = data[key]
@@ -193,9 +199,9 @@ class YAMLConfig(BaseConfig):
             for op in ops:
                 t = op.get("type")
                 if t == "Mosaic":
-                    op["output_size"] = input_size // 2
+                    op["output_size"] = resize_size[0] // 2
                 elif t == "Resize":
-                    op["size"] = (input_size, input_size)
+                    op["size"] = resize_size
         
         stop_aug_epoch = simple_glom(self.yaml_cfg, 'train_dataloader.dataset.transforms.stop_epoch')
         epochs = self.yaml_cfg['epochs']

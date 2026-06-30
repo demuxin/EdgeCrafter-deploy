@@ -5,7 +5,7 @@ services:
     # build:
     #   context: .
     #   dockerfile: Dockerfile
-    image: "sun/train_edgecrafter:latest"  # 使用构建好的镜像
+    image: "182.150.116.160:1443/algolib/train/train_edgecrafter:latest"  # 使用构建好的镜像
     container_name: edgecrafter
     shm_size: 16g
     

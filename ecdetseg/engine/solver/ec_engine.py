@@ -463,9 +463,10 @@ def evaluate(model: torch.nn.Module, criterion: torch.nn.Module, postprocessor, 
 
     metric_logger = MetricLogger(delimiter="  ")
     async_style_records = []
-    inference_time_total = 0.0
+    preprocess_time_total = 0.0
     forward_time_total = 0.0
     post_time_total = 0.0
+    end_to_end_time_total = 0.0
     num_images_total = 0
     num_batches_total = 0
     warmup_batches_skipped = 0
@@ -478,42 +479,46 @@ def evaluate(model: torch.nn.Module, criterion: torch.nn.Module, postprocessor, 
     # coco_evaluator.coco_eval[iou_types[0]].params.iouThrs = [0, 0.1, 0.5, 0.75]
 
     for samples, targets in metric_logger.log_every(data_loader, 10, header):
+        preprocess_start_time = dist_utils.sync_time()
         samples = samples.to(device)
         targets = [{k: v.to(device) for k, v in t.items()} for t in targets]
 
         batch_size = len(targets)
+        orig_target_sizes = torch.stack([t["orig_size"] for t in targets], dim=0)
+        preprocess_end_time = dist_utils.sync_time()
 
-        start_time = dist_utils.sync_time()
         outputs = model(samples)
         forward_end_time = dist_utils.sync_time()
-
-        orig_target_sizes = torch.stack([t["orig_size"] for t in targets], dim=0)
 
         results = postprocessor(outputs, orig_target_sizes)
         post_end_time = dist_utils.sync_time()
 
-        forward_time = forward_end_time - start_time
+        preprocess_time = preprocess_end_time - preprocess_start_time
+        forward_time = forward_end_time - preprocess_end_time
         post_time = post_end_time - forward_end_time
-        inference_time = post_end_time - start_time
+        end_to_end_time = post_end_time - preprocess_start_time
 
         if warmup_batches_skipped < _INFERENCE_WARMUP_BATCHES:
             warmup_batches_skipped += 1
         else:
-            if 'infer_total_ms_per_img' not in metric_logger.meters:
-                metric_logger.add_meter('infer_total_ms_per_img', SmoothedValue(window_size=1, fmt='{value:.2f}'))
-                metric_logger.add_meter('forward_ms_per_img', SmoothedValue(window_size=1, fmt='{value:.2f}'))
-                metric_logger.add_meter('post_ms_per_img', SmoothedValue(window_size=1, fmt='{value:.2f}'))
+            if 'preprocess_ms_per_img' not in metric_logger.meters:
+                metric_logger.add_meter('preprocess_ms_per_img', SmoothedValue(window_size=1, fmt='{global_avg:.2f}'))
+                metric_logger.add_meter('forward_ms_per_img', SmoothedValue(window_size=1, fmt='{global_avg:.2f}'))
+                metric_logger.add_meter('postprocess_ms_per_img', SmoothedValue(window_size=1, fmt='{global_avg:.2f}'))
+                metric_logger.add_meter('end_to_end_ms_per_img', SmoothedValue(window_size=1, fmt='{global_avg:.2f}'))
 
+            preprocess_time_total += preprocess_time
             forward_time_total += forward_time
             post_time_total += post_time
-            inference_time_total += inference_time
+            end_to_end_time_total += end_to_end_time
             num_images_total += batch_size
             num_batches_total += 1
 
             metric_logger.update(
-                infer_total_ms_per_img=inference_time * 1000.0 / max(batch_size, 1),
+                preprocess_ms_per_img=preprocess_time * 1000.0 / max(batch_size, 1),
                 forward_ms_per_img=forward_time * 1000.0 / max(batch_size, 1),
-                post_ms_per_img=post_time * 1000.0 / max(batch_size, 1),
+                postprocess_ms_per_img=post_time * 1000.0 / max(batch_size, 1),
+                end_to_end_ms_per_img=end_to_end_time * 1000.0 / max(batch_size, 1),
             )
 
         # if 'segm' in postprocessor.keys():
@@ -533,35 +538,64 @@ def evaluate(model: torch.nn.Module, criterion: torch.nn.Module, postprocessor, 
 
     # accumulate predictions from all images
     gathered_inference = dist_utils.all_gather({
-        'inference_time_total': inference_time_total,
+        'rank': dist_utils.get_rank(),
+        'preprocess_time_total': preprocess_time_total,
         'forward_time_total': forward_time_total,
         'post_time_total': post_time_total,
+        'end_to_end_time_total': end_to_end_time_total,
         'num_images_total': num_images_total,
         'num_batches_total': num_batches_total,
         'warmup_batches_skipped': warmup_batches_skipped,
     })
 
     if dist_utils.is_main_process():
+        gathered_inference = sorted(gathered_inference, key=lambda item: item['rank'])
+
+        print('\n### Per-GPU Inference Timing ###')
+        for item in gathered_inference:
+            rank = item['rank']
+            timed_images = item['num_images_total']
+            timed_batches = item['num_batches_total']
+            warmup_batches = item['warmup_batches_skipped']
+
+            print(f'rank {rank}: warmup_batches_skipped={warmup_batches} (per-rank limit: {_INFERENCE_WARMUP_BATCHES})')
+            if timed_images > 0:
+                preprocess_ms = item['preprocess_time_total'] * 1000.0 / timed_images
+                forward_ms = item['forward_time_total'] * 1000.0 / timed_images
+                post_ms = item['post_time_total'] * 1000.0 / timed_images
+                end_to_end_ms = item['end_to_end_time_total'] * 1000.0 / timed_images
+                fps = timed_images / item['end_to_end_time_total'] if item['end_to_end_time_total'] > 0 else 0.0
+
+                print(f'  images: {timed_images}, timed_batches: {timed_batches}')
+                print(f'  preprocess: {preprocess_ms:.3f} ms/image')
+                print(f'  forward: {forward_ms:.3f} ms/image')
+                print(f'  postprocess: {post_ms:.3f} ms/image')
+                print(f'  end-to-end: {end_to_end_ms:.3f} ms/image, {fps:.3f} FPS')
+            else:
+                print('  No batches remained after warmup; timing metrics were not computed.')
+
         total_images = sum(item['num_images_total'] for item in gathered_inference)
         total_batches = sum(item['num_batches_total'] for item in gathered_inference)
+        total_preprocess_time = sum(item['preprocess_time_total'] for item in gathered_inference)
         total_forward_time = sum(item['forward_time_total'] for item in gathered_inference)
         total_post_time = sum(item['post_time_total'] for item in gathered_inference)
-        total_inference_time = sum(item['inference_time_total'] for item in gathered_inference)
+        total_end_to_end_time = sum(item['end_to_end_time_total'] for item in gathered_inference)
         total_warmup_batches = sum(item['warmup_batches_skipped'] for item in gathered_inference)
 
-        print('\n### Inference Timing ###')
-        print(f'warmup_batches_skipped: {total_warmup_batches} (per-rank limit: {_INFERENCE_WARMUP_BATCHES})')
-
+        print('\n### Global Inference Timing ###')
+        print(f'warmup_batches_skipped: {total_warmup_batches} (sum over ranks)')
         if total_images > 0:
+            mean_preprocess_ms = total_preprocess_time * 1000.0 / total_images
             mean_forward_ms = total_forward_time * 1000.0 / total_images
             mean_post_ms = total_post_time * 1000.0 / total_images
-            mean_infer_ms = total_inference_time * 1000.0 / total_images
-            fps = total_images / total_inference_time if total_inference_time > 0 else 0.0
+            mean_end_to_end_ms = total_end_to_end_time * 1000.0 / total_images
+            fps = total_images / total_end_to_end_time if total_end_to_end_time > 0 else 0.0
 
             print(f'images: {total_images}, timed_batches: {total_batches}')
+            print(f'preprocess: {mean_preprocess_ms:.3f} ms/image')
             print(f'forward: {mean_forward_ms:.3f} ms/image')
             print(f'postprocess: {mean_post_ms:.3f} ms/image')
-            print(f'end-to-end inference: {mean_infer_ms:.3f} ms/image, {fps:.3f} FPS')
+            print(f'end-to-end: {mean_end_to_end_ms:.3f} ms/image, {fps:.3f} FPS')
         else:
             print('No batches remained after warmup; timing metrics were not computed.')
 

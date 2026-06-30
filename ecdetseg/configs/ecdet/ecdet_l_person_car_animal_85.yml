@@ -16,7 +16,7 @@ evaluator:
 num_classes: 85
 remap_mscoco_category: False
 
-eval_spatial_size: [640, 640]
+eval_spatial_size: [416, 768]
 
 train_dataloader:
   total_batch_size: 128
@@ -35,7 +35,7 @@ train_dataloader:
         - {type: RandomIoUCrop, p: 0.8}
         - {type: SanitizeBoundingBoxes, min_size: 1}
         - {type: RandomHorizontalFlip}
-        - {type: Resize, size: [640, 640]}
+        - {type: Resize, size: [416, 768]}
         - {type: SanitizeBoundingBoxes, min_size: 1}
         - {type: ConvertPILImage, dtype: 'float32', scale: True}
         - {type: Normalize, mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]}
@@ -61,7 +61,7 @@ val_dataloader:
     transforms:
       type: Compose
       ops:
-        - {type: Resize, size: [640, 640]}
+        - {type: Resize, size: [416, 768]}
         - {type: ConvertPILImage, dtype: 'float32', scale: True}
         - {type: Normalize, mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]}
       policy: default

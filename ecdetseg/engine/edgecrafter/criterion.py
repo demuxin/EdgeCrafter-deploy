@@ -14,6 +14,7 @@ Copyright(c) 2023 lyuwenyu. All Rights Reserved.
 """
 
 import copy
+import os
 
 import torch
 import torch.distributed
@@ -27,6 +28,13 @@ from .box_ops import box_cxcywh_to_xyxy, box_iou, generalized_box_iou
 from .segmentation_head import (get_uncertain_point_coords_with_randomness,
                                 point_sample)
 from .utils import bbox2distance
+
+
+def _maybe_script(fn):
+    # TorchScript compilation can crash on some PyTorch builds during module import.
+    if os.environ.get("EDGECRAFTER_ENABLE_TORCHSCRIPT_LOSSES") == "1":
+        return torch.jit.script(fn)
+    return fn
 
 
 @register()
@@ -584,9 +592,7 @@ def dice_loss(
     return loss.sum() / num_masks
 
 
-dice_loss_jit = torch.jit.script(
-    dice_loss
-)  # type: torch.jit.ScriptModule
+dice_loss_jit = _maybe_script(dice_loss)
 
 
 def sigmoid_ce_loss(
@@ -609,6 +615,4 @@ def sigmoid_ce_loss(
     return loss.mean(1).sum() / num_masks
 
 
-sigmoid_ce_loss_jit = torch.jit.script(
-    sigmoid_ce_loss
-)  # type: torch.jit.ScriptModule
+sigmoid_ce_loss_jit = _maybe_script(sigmoid_ce_loss)

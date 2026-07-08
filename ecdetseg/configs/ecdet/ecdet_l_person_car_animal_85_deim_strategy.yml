@@ -1,0 +1,95 @@
+__include__: [
+  'ecdet_l.yml',
+]
+
+output_dir: outputs/ecdet_l_person_car_animal_85_deim_strategy
+
+evaluator:
+  type: CocoEvaluator
+  iou_types: ['bbox', ]
+  verbose: True
+
+num_classes: 85
+remap_mscoco_category: False
+
+eval_spatial_size: &img_size [416, 768]
+batch_size: &bs 32
+padding: &padding 0
+
+train_dataloader:
+  total_batch_size: *bs
+  num_workers: 4
+  drop_last: True
+  dataset:
+    type: CocoDetection
+    img_folder: /code/EdgeCrafter/dataset/person_car_animal/train
+    ann_file: /code/EdgeCrafter/dataset/person_car_animal/annotations/train_85class_coco.json
+    return_masks: False
+    transforms:
+      type: Compose
+      ops:
+        - {type: Mosaic, output_size: 416, rotation_range: 0, translation_range: [0.1, 0.1], scaling_range: [0.6, 1.4], fill_value: *padding, max_cached_images: 50, random_pop: True}
+        - {type: RandomZoomOut, fill: *padding}
+        - {type: RandomIoUCrop, p: 0.8}
+        - {type: SanitizeBoundingBoxes, min_size: 1}
+        - {type: RandomHorizontalFlip}
+        - {type: Resize, size: *img_size}
+        - {type: SanitizeBoundingBoxes, min_size: 1}
+        - {type: ConvertPILImage, dtype: 'float32', scale: True}
+        - {type: Normalize, mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]}
+        - {type: ConvertBoxes, fmt: 'cxcywh', normalize: True}
+      policy: stop_epoch
+      mosaic_epoch: 29
+      mosaic_prob: 0.5
+      stop_epoch: 50
+      remove_ops: ['Mosaic', 'RandomZoomOut', 'RandomIoUCrop']
+  collate_fn:
+    type: BatchImageCollateFunction
+    mixup_prob: 0.5
+    mixup_epoch: 29
+
+val_dataloader:
+  total_batch_size: *bs
+  num_workers: 4
+  drop_last: False
+  dataset:
+    type: CocoDetection
+    img_folder: /code/EdgeCrafter/dataset/person_car_animal/val
+    ann_file: /code/EdgeCrafter/dataset/person_car_animal/annotations/val_85class_coco.json
+    return_masks: False
+    transforms:
+      type: Compose
+      ops:
+        - {type: Resize, size: *img_size}
+        - {type: ConvertPILImage, dtype: 'float32', scale: True}
+        - {type: Normalize, mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]}
+      policy: default
+
+optimizer:
+  type: AdamW
+  params:
+    -
+      params: '^(?=.*.backbone)(?!.*(?:norm|bn|bias)).*$'
+      lr: 0.000005
+    -
+      params: '^(?=.*.backbone)(?=.*(?:norm|bn|bias)).*$'
+      lr: 0.000005
+      weight_decay: 0.0
+    -
+      params: '^(?!.*\.backbone)(?=.*(?:norm|bn|bias)).*$'
+      weight_decay: 0.0
+  lr: 0.0005
+  betas: [0.9, 0.999]
+  weight_decay: 0.000125
+
+epochs: 58
+warmup_iter: 500
+flat_epoch: 29
+lr_gamma: 0.5
+
+print_freq: 500
+checkpoint_freq: 1000
+sync_bn: True
+use_amp: False
+use_ema: True
+clip_max_norm: 0.1

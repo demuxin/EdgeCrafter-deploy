@@ -14,6 +14,7 @@ evaluator:
   verbose: True
 
 num_classes: 85
+# remap_mscoco_category: False 很关键，否则类别 id 可能按 COCO 映射错位。
 remap_mscoco_category: False
 
 eval_spatial_size: [416, 768]
@@ -23,8 +24,8 @@ train_dataloader:
   num_workers: 8
   dataset:
     type: CocoDetection
-    img_folder: /code/EdgeCrafter/dataset/person_car_animal/person_car_animal_sample_10/train
-    ann_file: /code/EdgeCrafter/dataset/person_car_animal/person_car_animal_sample_10/annotations/train_85class_coco.json
+    img_folder: /code/EdgeCrafter/dataset/person_car_animal/train
+    ann_file: /code/EdgeCrafter/dataset/person_car_animal/annotations/train_85class_coco.json
     return_masks: False
     transforms:
       type: Compose
@@ -55,8 +56,8 @@ val_dataloader:
   num_workers: 8
   dataset:
     type: CocoDetection
-    img_folder: /code/EdgeCrafter/dataset/person_car_animal/person_car_animal_sample_10/val
-    ann_file: /code/EdgeCrafter/dataset/person_car_animal/person_car_animal_sample_10/annotations/val_85class_coco.json
+    img_folder: /code/EdgeCrafter/dataset/person_car_animal/val
+    ann_file: /code/EdgeCrafter/dataset/person_car_animal/annotations/val_85class_coco.json
     return_masks: False
     transforms:
       type: Compose
@@ -66,6 +67,8 @@ val_dataloader:
         - {type: Normalize, mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]}
       policy: default
 
+# 学习率调整是从 ecdet_l.pth 预训练权重 finetune 的思路。更大 batch 让梯度更稳；训练 80 epoch 给自定义数据更多适配时间；
+# warmup 减半让微调更快进入有效学习；主干学习率也从 5e-6 提到 1e-5，让 backbone 对你的监控/道路域稍微多适配一些。
 optimizer:
   type: AdamW
   params:

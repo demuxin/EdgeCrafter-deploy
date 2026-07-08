@@ -7,9 +7,13 @@ __pycache__/
 *.so
 /ecdetseg/*.txt
 
+*.jpg
+*.png
+map/
+
 # Distribution / packaging
 .Python
-.codex
+.codex*
 .claude
 /dataset
 output/

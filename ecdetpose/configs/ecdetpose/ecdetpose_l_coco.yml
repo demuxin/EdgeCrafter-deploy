@@ -1,0 +1,9 @@
+__include__: [
+  'ecdetpose.yml',
+]
+
+output_dir: outputs/ecdetpose_l
+
+shared_init: det
+det_tuning: /code/EdgeCrafter/checkpoints/ecdet_l.pth
+pose_tuning: /code/EdgeCrafter/checkpoints/ecpose_l.pth

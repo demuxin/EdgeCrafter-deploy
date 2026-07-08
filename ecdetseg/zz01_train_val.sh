@@ -1,5 +1,5 @@
 #!/bin/bash
-count=11
+count=16
 # 训练指令-----------------------------------------------
 set -euo pipefail
 
@@ -7,20 +7,22 @@ export PYTORCH_JIT=0
 export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
 export OMP_NUM_THREADS=4
 
-CONFIG=configs/ecdet/ecdet_l_person_car_animal_85_smallobj.yml
-OUTPUT_DIR=/code/EdgeCrafter/ecdetseg/output/ecdet_l_person_car_animal_85_smallobj_416x768_q500
+SCRIPT_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+
+CONFIG="${SCRIPT_DIR}/configs/ecdet/ecdet_l_person_car_animal_85.yml"
+OUTPUT_DIR=/code/EdgeCrafter/ecdetseg/output/ecdet_l_person_car_animal_85
 mkdir -p "${OUTPUT_DIR}" "${OUTPUT_DIR}/summary"
 
 pretrained_model=/code/EdgeCrafter/checkpoints/ecdet_l.pth
 
-nohup torchrun --standalone --nproc_per_node=8   train.py   -c "${CONFIG}"   --use-amp   --seed=0   -t ${pretrained_model}   --output-dir "${OUTPUT_DIR}"   --summary-dir "${OUTPUT_DIR}/summary"   > /code/EdgeCrafter/ecdetseg/train${count}.txt 2>&1 &
+nohup torchrun --standalone --nproc_per_node=8   "${SCRIPT_DIR}/train.py"   -c "${CONFIG}"   --use-amp   --seed=0   -t ${pretrained_model}   --output-dir "${OUTPUT_DIR}"   --summary-dir "${OUTPUT_DIR}/summary"   > /code/EdgeCrafter/ecdetseg/train${count}.txt 2>&1 &
 
 
 # # 评估指令-----------------------------------------------
 # set -euo pipefail
 
 # export PYTORCH_JIT=0
-# export CUDA_VISIBLE_DEVICES=6,7
+# export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
 # export OMP_NUM_THREADS=4
 
 # OUTPUT_DIR=/code/EdgeCrafter/ecdetseg/output/ecdet_l_person_car_animal_85_bs128_ep80_val
@@ -28,7 +30,7 @@ nohup torchrun --standalone --nproc_per_node=8   train.py   -c "${CONFIG}"   --u
 
 # model_path=/code/EdgeCrafter/ecdetseg/output/ecdet_l_person_car_animal_85_bs128_ep80_h416_w768/last.pth
 
-# nohup torchrun --standalone --nproc_per_node=2   train.py   -c configs/ecdet/ecdet_l_person_car_animal_85.yml   --test-only   --use-amp   --seed=0   -t ${model_path}    --output-dir "${OUTPUT_DIR}"    --summary-dir "${OUTPUT_DIR}/summary"    > /code/EdgeCrafter/ecdetseg/val${count}.txt 2>&1 &
+# nohup torchrun --standalone --nproc_per_node=8   train.py   -c configs/ecdet/ecdet_l_person_car_animal_85.yml   --test-only   --use-amp   --seed=0   -t ${model_path}    --output-dir "${OUTPUT_DIR}"    --summary-dir "${OUTPUT_DIR}/summary"    > /code/EdgeCrafter/ecdetseg/val${count}.txt 2>&1 &
 
 
 # # 二阶段低学习率精调-----------------------------------------------

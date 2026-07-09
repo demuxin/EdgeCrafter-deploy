@@ -4,8 +4,10 @@ count=16
 set -euo pipefail
 
 export PYTORCH_JIT=0
-export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
+export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6
 export OMP_NUM_THREADS=4
+# 用于调试 CUDA 问题
+# export CUDA_LAUNCH_BLOCKING=1
 
 SCRIPT_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 

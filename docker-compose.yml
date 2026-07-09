@@ -15,7 +15,7 @@ services:
       - /data/sun/EdgeCrafter:/code/EdgeCrafter  # 挂载本地的 app 目录到容器内
       - /data/sun/.claude:/code/EdgeCrafter/.claude  # 挂载本地的 .claude 目录到容器内
       - /data/sun/.codex:/code/EdgeCrafter/.codex  # 挂载本地的 .codex 目录到容器内
-      - /data/dataset:/code/EdgeCrafter/dataset
+      - /data/datasets:/code/EdgeCrafter/dataset
 
     environment:  # 改为 environment
       - NVIDIA_DRIVER_CAPABILITIES=compute,utility
@@ -27,7 +27,7 @@ services:
         reservations:
           devices:
             - capabilities: [gpu]
-              # device_ids: ["0"]
+              device_ids: ["1,2,3,4,5,6,7"]  # 指定使用的 GPU 设备 ID
               driver: nvidia
 
     # command: ["/bin/bash"]  # 容器启动时执行的命令

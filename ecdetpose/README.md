@@ -111,3 +111,8 @@ bash /code/EdgeCrafter/ecdetpose/scripts/train_detonly_person_car_animal_sample_
 ```
 
 stage2 会从 stage1 的 `last.pth` resume，继续冻结 pose decoder，但用 `1e-6` 的极小学习率解冻 `backbone + encoder`，让共享特征轻微适配检测任务。
+
+
+注意：
+cv环境问题
+apt-get install -y libglib2.0-0

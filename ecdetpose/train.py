@@ -46,6 +46,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="ECDetPose training")
     parser.add_argument("-c", "--config", type=str, default="/code/EdgeCrafter/ecdetpose/configs/ecdetpose/ecdetpose_l_coco.yml")
     parser.add_argument("-r", "--resume", type=str, help="resume a multitask checkpoint")
+    parser.add_argument("-t", "--tuning", type=str, help="initialize model weights from a multitask checkpoint")
     parser.add_argument("--det-tuning", type=str, help="initialize detection branch from checkpoint")
     parser.add_argument("--pose-tuning", type=str, help="initialize pose branch from checkpoint")
     parser.add_argument("--shared-init", choices=["det", "pose"], help="checkpoint source for shared backbone/encoder")

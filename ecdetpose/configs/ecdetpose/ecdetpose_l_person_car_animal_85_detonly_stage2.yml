@@ -1,8 +1,8 @@
 __include__: [
-  'ecdetpose_l_person_car_animal_85_detonly_sample_10.yml',
+  'ecdetpose_l_person_car_animal_85_detonly.yml',
 ]
 
-output_dir: outputs/ecdetpose_l_person_car_animal_85_detonly_sample_10_stage2
+output_dir: outputs/ecdetpose_l_person_car_animal_85_detonly_stage2
 
 ECDetPose:
   det_only_training: True
@@ -25,5 +25,5 @@ lr_scheduler:
   milestones: [4]
   gamma: 0.5
 
-epochs: 5
+epochs: 80
 checkpoint_freq: 1

@@ -19,10 +19,12 @@ class MultiTaskPostProcessor(nn.Module):
         self.pose_postprocessor = pose_postprocessor
 
     def forward(self, outputs, orig_target_sizes):
-        return {
-            "det": self.det_postprocessor(outputs["det"], orig_target_sizes),
-            "pose": self.pose_postprocessor(outputs["pose"], orig_target_sizes),
-        }
+        results = {}
+        if "det" in outputs:
+            results["det"] = self.det_postprocessor(outputs["det"], orig_target_sizes)
+        if "pose" in outputs:
+            results["pose"] = self.pose_postprocessor(outputs["pose"], orig_target_sizes)
+        return results
 
     def deploy(self):
         self.eval()

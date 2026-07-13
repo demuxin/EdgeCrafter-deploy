@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CONFIG=${CONFIG:-/code/EdgeCrafter/ecdetpose/configs/ecdetpose/ecdetpose_l_person_car_animal_85_detonly_sample_10.yml}
-RESUME=${RESUME:-/code/EdgeCrafter/ecdetpose/output/ecdetpose_l_person_car_animal_85_416x768_sample_10_detonly/last.pth}
-INPUT=${INPUT:-/code/EdgeCrafter/COCO_train2014_000000260482.jpg}
+CONFIG=${CONFIG:-/code/EdgeCrafter/ecdetpose/configs/ecdetpose/ecdetpose_l_person_car_animal_85_detonly_stage2.yml}
+RESUME=${RESUME:-/code/EdgeCrafter/ecdetpose/output/ecdetpose_l_person_car_animal_85_416x768_detonly_stage2/best.pth}
+INPUT=${INPUT:-/code/EdgeCrafter/dataset/person_car_animal/quantization/cluster_0061.jpg}
 DEVICE=${DEVICE:-cuda:0}
 
 python /code/EdgeCrafter/ecdetpose/tools/inference/torch_inf.py \

@@ -30,8 +30,8 @@ val_dataloader:
   type: DataLoader
   dataset: 
     type: CocoDetection
-    img_folder: /datassd/COCO/val2017
-    ann_file: /datassd/COCO/annotations/person_keypoints_val2017.json
+    img_folder: /code/EdgeCrafter/dataset/coco2017/coco-pose/images/val2017
+    ann_file: /code/EdgeCrafter/dataset/coco2017/coco-pose/annotations/person_keypoints_val2017.json
     return_masks: False
     transforms:
       type: Compose

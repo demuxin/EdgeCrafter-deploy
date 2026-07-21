@@ -9,6 +9,22 @@ from ..core import register
 __all__ = ["ECDetPose"]
 
 
+def _pose_targets(targets, pose_mask_key):
+    """Keep only keypoint-supervised instances for the pose decoder."""
+    if not pose_mask_key:
+        return targets
+
+    pose_targets = []
+    instance_fields = {"boxes", "labels", "area", "iscrowd", "keypoints", pose_mask_key}
+    for target in targets:
+        mask = target[pose_mask_key].bool()
+        pose_target = {}
+        for key, value in target.items():
+            pose_target[key] = value[mask] if key in instance_fields else value
+        pose_targets.append(pose_target)
+    return pose_targets
+
+
 @register()
 class ECDetPose(nn.Module):
     __inject__ = ["backbone", "encoder", "det_decoder", "pose_decoder"]
@@ -20,6 +36,7 @@ class ECDetPose(nn.Module):
         det_decoder: nn.Module,
         pose_decoder: nn.Module,
         det_only_training: bool = False,
+        pose_mask_key: str | None = None,
         freeze_backbone: bool = False,
         freeze_encoder: bool = False,
         freeze_pose_decoder: bool = False,
@@ -30,6 +47,7 @@ class ECDetPose(nn.Module):
         self.det_decoder = det_decoder
         self.pose_decoder = pose_decoder
         self.det_only_training = det_only_training
+        self.pose_mask_key = pose_mask_key
 
         if freeze_backbone:
             for p in self.backbone.parameters():
@@ -59,5 +77,9 @@ class ECDetPose(nn.Module):
             return {"det": det_out}
         return {
             "det": det_out,
-            "pose": self.pose_decoder(feats, targets, samples if self.training else None),
+            "pose": self.pose_decoder(
+                feats,
+                _pose_targets(targets, self.pose_mask_key) if self.training and targets is not None else targets,
+                samples if self.training else None,
+            ),
         }

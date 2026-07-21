@@ -189,6 +189,10 @@ class ConvertCocoPolysToMask(object):
 
         labels = [obj["category_id"] for obj in anno]
         labels = torch.tensor(labels, dtype=torch.int64)
+        pose_mask = torch.tensor(
+            [obj.get("pose_mask", obj.get("num_keypoints", 0) > 0) for obj in anno],
+            dtype=torch.bool,
+        )
 
         # category2label = kwargs.get('category2label', None)
         # if category2label is not None:
@@ -213,6 +217,7 @@ class ConvertCocoPolysToMask(object):
         keep = (boxes[:, 3] > boxes[:, 1]) & (boxes[:, 2] > boxes[:, 0])
         boxes = boxes[keep]
         labels = labels[keep]
+        pose_mask = pose_mask[keep]
         if keypoints is not None:
             keypoints = keypoints[keep]
         if self.return_masks:
@@ -221,6 +226,7 @@ class ConvertCocoPolysToMask(object):
         target = {}
         target["boxes"] = boxes
         target["labels"] = labels
+        target["pose_mask"] = pose_mask
         if self.return_masks:
             target["masks"] = masks
         target["image_id"] = image_id

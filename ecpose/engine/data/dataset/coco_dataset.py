@@ -148,6 +148,10 @@ class ConvertCocoPolysToMask(object):
         self.return_masks = return_masks
 
     def __call__(self, image: Image.Image, target, **kwargs):
+        # Normalize expects three channels; dataset images may contain alpha.
+        if image.mode != "RGB":
+            image = image.convert("RGB")
+
         w, h = image.size
 
         img_array = np.array(image)

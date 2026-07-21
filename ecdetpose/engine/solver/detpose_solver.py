@@ -44,6 +44,16 @@ def _select_eval_results(results, iou_types):
     if set(iou_types) == {"keypoints"} and "pose" in results:
         return results["pose"]
 
+    if set(iou_types) == {"bbox", "keypoints"} and {"det", "pose"} <= set(results):
+        merged = []
+        for det_result, pose_result in zip(results["det"], results["pose"]):
+            combined = dict(det_result)
+            combined["keypoints"] = pose_result["keypoints"]
+            combined["keypoint_scores"] = pose_result["scores"]
+            combined["keypoint_labels"] = pose_result["labels"]
+            merged.append(combined)
+        return merged
+
     raise ValueError(
         "Multi-task evaluation currently expects detection iou_types "
         "('bbox'/'segm') or keypoints-only evaluation."
@@ -422,6 +432,9 @@ class DetPoseSolver(BaseSolver):
                 if self.cfg.clip_max_norm > 0:
                     torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg.clip_max_norm)
                 self.optimizer.step()
+
+            if self.ema is not None:
+                self.ema.update(self.model)
 
             if self.lr_warmup_scheduler is not None:
                 self.lr_warmup_scheduler.step()

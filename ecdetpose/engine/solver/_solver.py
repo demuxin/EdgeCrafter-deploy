@@ -173,7 +173,7 @@ class BaseSolver(object):
         module = dist_utils.de_parallel(self.model)
 
         # Load the appropriate state dict
-        if 'ema' in state:
+        if self.cfg.yaml_cfg.get('tuning_use_ema', True) and 'ema' in state:
             pretrain_state_dict = state['ema']['module']
         else:
             pretrain_state_dict = state['model']

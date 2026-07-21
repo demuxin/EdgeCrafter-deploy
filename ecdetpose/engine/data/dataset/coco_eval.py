@@ -155,8 +155,8 @@ class CocoEvaluator(object):
             if len(prediction) == 0:
                 continue
                 
-            scores = prediction["scores"].tolist()
-            labels = prediction["labels"].tolist()
+            scores = prediction.get("keypoint_scores", prediction["scores"]).tolist()
+            labels = prediction.get("keypoint_labels", prediction["labels"]).tolist()
             keypoints = prediction["keypoints"]
             keypoints = keypoints.flatten(start_dim=1).tolist()
 

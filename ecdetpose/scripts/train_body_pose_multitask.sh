@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT=/code/EdgeCrafter
+DATASET_ROOT=${DATASET_ROOT:-${ROOT}/dataset/body_pose}
+CONFIG=${CONFIG:-${ROOT}/ecdetpose/configs/ecdetpose/ecdetpose_l_body_pose_multitask.yml}
+OUTPUT_DIR=${OUTPUT_DIR:-${ROOT}/ecdetpose/output/ecdetpose_l_body_pose_multitask}
+DET_CKPT=${DET_CKPT:-${ROOT}/checkpoints/ecdet_l.pth}
+POSE_CKPT=${POSE_CKPT:-${ROOT}/checkpoints/ecpose_l.pth}
+GPUS=${GPUS:-8}
+
+# 参数判断
+case "${1:-train}" in
+  train)
+    # shift表示将位置参数（$1、$2、$3...）向左移动
+    # || true表示即使最后没有参数了，也不报错，继续循环
+    shift || true
+    if [ $((16 % GPUS)) -ne 0 ]; then
+      echo "GPUS (${GPUS}) must divide total_batch_size (16)." >&2
+      exit 2
+    fi
+    mkdir -p "${OUTPUT_DIR}" "${OUTPUT_DIR}/summary"
+    # 是否多卡运行判断
+    if [ "${GPUS}" -gt 1 ]; then
+      exec torchrun --standalone --nproc_per_node="${GPUS}" "${ROOT}/ecdetpose/train.py" \
+        -c "${CONFIG}" --det-tuning "${DET_CKPT}" --pose-tuning "${POSE_CKPT}" \
+        --shared-init pose --output-dir "${OUTPUT_DIR}" --summary-dir "${OUTPUT_DIR}/summary" "$@"
+    fi
+    exec python "${ROOT}/ecdetpose/train.py" \
+      -c "${CONFIG}" -d "${DEVICE:-cuda:0}" --det-tuning "${DET_CKPT}" --pose-tuning "${POSE_CKPT}" \
+      --shared-init pose --output-dir "${OUTPUT_DIR}" --summary-dir "${OUTPUT_DIR}/summary" "$@"
+    ;;
+  eval)
+    shift || true
+    RESUME=${RESUME:-${OUTPUT_DIR}/last.pth}
+    test -f "${RESUME}" || { echo "Missing checkpoint: ${RESUME}" >&2; exit 1; }
+    exec python "${ROOT}/ecdetpose/train.py" -c "${CONFIG}" -d "${DEVICE:-cuda:0}" \
+      -r "${RESUME}" --test-only "$@"
+    ;;
+  recover)
+    shift || true
+    TUNING=${TUNING:-${OUTPUT_DIR}/last.pth}
+    RECOVERY_OUTPUT_DIR=${RECOVERY_OUTPUT_DIR:-${OUTPUT_DIR}_recovered}
+    test -f "${TUNING}" || { echo "Missing checkpoint: ${TUNING}" >&2; exit 1; }
+    mkdir -p "${RECOVERY_OUTPUT_DIR}" "${RECOVERY_OUTPUT_DIR}/summary"
+    if [ "${GPUS}" -gt 1 ]; then
+      exec torchrun --standalone --nproc_per_node="${GPUS}" "${ROOT}/ecdetpose/train.py" \
+        -c "${CONFIG}" -t "${TUNING}" --output-dir "${RECOVERY_OUTPUT_DIR}" \
+        --summary-dir "${RECOVERY_OUTPUT_DIR}/summary" "$@"
+    fi
+    exec python "${ROOT}/ecdetpose/train.py" -c "${CONFIG}" -d "${DEVICE:-cuda:0}" \
+      -t "${TUNING}" --output-dir "${RECOVERY_OUTPUT_DIR}" \
+      --summary-dir "${RECOVERY_OUTPUT_DIR}/summary" "$@"
+    ;;
+  *)
+    echo "Usage: $0 {train|eval|recover} [train.py overrides]" >&2
+    exit 2
+    ;;
+esac

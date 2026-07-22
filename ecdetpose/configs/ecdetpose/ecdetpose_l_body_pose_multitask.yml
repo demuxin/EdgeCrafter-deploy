@@ -25,7 +25,6 @@ ECDetPose:
 MultiTaskCriterion:
   det_weight: 1.0
   pose_weight: 1.0
-  det_label_remap: False
   pose_mask_key: pose_mask
   det_criterion:
     type: ECCriterion

@@ -1,39 +1,94 @@
-#!/bin/bash
-count=16
-
+#!/usr/bin/env bash
 set -euo pipefail
 
-export PYTORCH_JIT=0
-export CUDA_VISIBLE_DEVICES=0,1,2,3
-export OMP_NUM_THREADS=4
-# 用于调试 CUDA 问题
-# export CUDA_LAUNCH_BLOCKING=1
+ROOT=/code/EdgeCrafter
+DATASET_ROOT=${DATASET_ROOT:-${ROOT}/dataset}
+CONFIG=${CONFIG:-${ROOT}/ecpose/configs/ecpose/ecpose_l_coco.yml}
+OUTPUT_DIR=${OUTPUT_DIR:-${ROOT}/ecpose/output/ecpose_l_coco}
+CKPT=${CKPT:-${ROOT}/checkpoints/ecdet_l.pth}
+GPUS=${GPUS:-8}
+DEVICE=${DEVICE:-cuda:0}
 
-SCRIPT_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+case "${1:-train}" in
+  train)
+    shift || true
+    mkdir -p "${OUTPUT_DIR}" "${OUTPUT_DIR}/summary"
 
-CONFIG="${SCRIPT_DIR}/configs/ecpose/ecpose_l_coco.yml"
+    if [ "${GPUS}" -gt 1 ]; then
+      exec torchrun --standalone --nproc_per_node="${GPUS}" \
+        "${ROOT}/ecpose/train.py" \
+        -c "${CONFIG}" \
+        -t "${CKPT}" \
+        --use-amp \
+        --seed=0 \
+        --output-dir "${OUTPUT_DIR}" \
+        --summary-dir "${OUTPUT_DIR}/summary" \
+        "$@"
+    fi
 
-# 训练指令-----------------------------------------------
-OUTPUT_DIR=/code/EdgeCrafter/ecdetseg/output/ecpose_l_coco
-mkdir -p "${OUTPUT_DIR}" "${OUTPUT_DIR}/summary"
+    exec python "${ROOT}/ecpose/train.py" \
+      -c "${CONFIG}" \
+      -d "${DEVICE}" \
+      -t "${CKPT}" \
+      --use-amp \
+      --seed=0 \
+      --output-dir "${OUTPUT_DIR}" \
+      --summary-dir "${OUTPUT_DIR}/summary" \
+      "$@"
+    ;;
 
-pretrained_model=/code/EdgeCrafter/checkpoints/ecdet_l.pth
+  eval)
+    shift || true
+    RESUME=${RESUME:-${OUTPUT_DIR}/last.pth}
+    test -f "${RESUME}" || { echo "Missing checkpoint: ${RESUME}" >&2; exit 1; }
 
-nohup torchrun --standalone --nproc_per_node=8   "${SCRIPT_DIR}/train.py"   \
-    -c "${CONFIG}"   --use-amp   --seed=0   -t ${pretrained_model}   \
-    --output-dir "${OUTPUT_DIR}"   --summary-dir "${OUTPUT_DIR}/summary"   \
-    > "${OUTPUT_DIR}/train${count}.txt" 2>&1 &
+    exec python "${ROOT}/ecpose/train.py" \
+      -c "${CONFIG}" \
+      -d "${DEVICE}" \
+      -r "${RESUME}" \
+      --test-only \
+      --use-amp \
+      --seed=0 \
+      "$@"
+    ;;
 
+  resume)
+    shift || true
+    RESUME=${RESUME:-${OUTPUT_DIR}/last.pth}
+    test -f "${RESUME}" || { echo "Missing checkpoint: ${RESUME}" >&2; exit 1; }
+    mkdir -p "${OUTPUT_DIR}" "${OUTPUT_DIR}/summary"
 
-# # 评估指令-----------------------------------------------
-OUTPUT_DIR=/code/EdgeCrafter/ecpose/output/ecpose_l_coco_val
-mkdir -p "${OUTPUT_DIR}" "${OUTPUT_DIR}/summary"
+    if [ "${GPUS}" -gt 1 ]; then
+      exec torchrun --standalone --nproc_per_node="${GPUS}" \
+        "${ROOT}/ecpose/train.py" \
+        -c "${CONFIG}" \
+        -r "${RESUME}" \
+        --use-amp \
+        --seed=0 \
+        --output-dir "${OUTPUT_DIR}" \
+        --summary-dir "${OUTPUT_DIR}/summary" \
+        "$@"
+    fi
 
-model_path=/code/EdgeCrafter/checkpoints/ecpose_l.pth
+    exec python "${ROOT}/ecpose/train.py" \
+      -c "${CONFIG}" \
+      -d "${DEVICE}" \
+      -r "${RESUME}" \
+      --use-amp \
+      --seed=0 \
+      --output-dir "${OUTPUT_DIR}" \
+      --summary-dir "${OUTPUT_DIR}/summary" \
+      "$@"
+    ;;
 
-nohup torchrun --standalone --nproc_per_node=4   "${SCRIPT_DIR}/train.py"   \
-    -c "${CONFIG}"   --test-only   \
-    --use-amp   --seed=0   -r ${model_path}    --output-dir "${OUTPUT_DIR}"    \
-    --summary-dir "${OUTPUT_DIR}/summary"    \
-    > "${OUTPUT_DIR}/val${count}.txt" 2>&1 &
+  *)
+    echo "Usage: $0 {train|eval|resume} [train.py overrides]" >&2
+    echo "  train   - 从头开始训练（使用预训练权重）" >&2
+    echo "  eval    - 评估模型（使用 OUTPUT_DIR/last.pth）" >&2
+    echo "  resume  - 从断点续训（使用 OUTPUT_DIR/last.pth）" >&2
+    exit 2
+    ;;
+esac
 
+# # 终止
+# pkill -f "ecdetpose_l_person_car_animal_85_detonly"

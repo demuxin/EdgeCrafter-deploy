@@ -1,65 +1,93 @@
-#!/bin/bash
-count=16
-
+#!/usr/bin/env bash
 set -euo pipefail
 
-export PYTORCH_JIT=0
-export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6
-export OMP_NUM_THREADS=4
-# 用于调试 CUDA 问题
-# export CUDA_LAUNCH_BLOCKING=1
+ROOT=/code/EdgeCrafter
+DATASET_ROOT=${DATASET_ROOT:-${ROOT}/dataset}
+CONFIG=${CONFIG:-${ROOT}/ecdetseg/configs/ecdet/ecdet_l_person_car_animal_85.yml}
+OUTPUT_DIR=${OUTPUT_DIR:-${ROOT}/ecdetseg/output/ecdet_l_person_car_animal_85}
+CKPT=${CKPT:-${ROOT}/checkpoints/ecdet_l.pth}
+GPUS=${GPUS:-8}
 
-SCRIPT_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+case "${1:-train}" in
+  train)
+    shift || true
+    mkdir -p "${OUTPUT_DIR}" "${OUTPUT_DIR}/summary"
 
-CONFIG="${SCRIPT_DIR}/configs/ecdet/ecdet_l_person_car_animal_85.yml"
+    if [ "${GPUS}" -gt 1 ]; then
+      exec torchrun --standalone --nproc_per_node="${GPUS}" \
+        "${ROOT}/ecdetseg/train.py" \
+        -c "${CONFIG}" \
+        -t "${CKPT}" \
+        --use-amp \
+        --seed=0 \
+        --output-dir "${OUTPUT_DIR}" \
+        --summary-dir "${OUTPUT_DIR}/summary" \
+        "$@"
+    fi
 
-# 训练指令-----------------------------------------------
-OUTPUT_DIR=/code/EdgeCrafter/ecdetseg/output/ecdet_l_person_car_animal_85
-mkdir -p "${OUTPUT_DIR}" "${OUTPUT_DIR}/summary"
+    exec python "${ROOT}/ecdetseg/train.py" \
+      -c "${CONFIG}" \
+      -d "${DEVICE:-cuda:0}" \
+      -t "${CKPT}" \
+      --use-amp \
+      --seed=0 \
+      --output-dir "${OUTPUT_DIR}" \
+      --summary-dir "${OUTPUT_DIR}/summary" \
+      "$@"
+    ;;
 
-pretrained_model=/code/EdgeCrafter/checkpoints/ecdet_l.pth
+  eval)
+    shift || true
+    RESUME=${RESUME:-${OUTPUT_DIR}/last.pth}
+    test -f "${RESUME}" || { echo "Missing checkpoint: ${RESUME}" >&2; exit 1; }
 
-nohup torchrun --standalone --nproc_per_node=8   "${SCRIPT_DIR}/train.py"   \
-    -c "${CONFIG}"   --use-amp   --seed=0   -t ${pretrained_model}   \
-    --output-dir "${OUTPUT_DIR}"   --summary-dir "${OUTPUT_DIR}/summary"   \
-    > "${OUTPUT_DIR}/train${count}.txt" 2>&1 &
+    exec python "${ROOT}/ecdetseg/train.py" \
+      -c "${CONFIG}" \
+      -d "${DEVICE:-cuda:0}" \
+      -r "${RESUME}" \
+      --test-only \
+      --use-amp \
+      --seed=0 \
+      "$@"
+    ;;
 
+  resume)
+    shift || true
+    RESUME=${RESUME:-${OUTPUT_DIR}/last.pth}
+    test -f "${RESUME}" || { echo "Missing checkpoint: ${RESUME}" >&2; exit 1; }
+    mkdir -p "${OUTPUT_DIR}" "${OUTPUT_DIR}/summary"
 
-# # 评估指令-----------------------------------------------
-OUTPUT_DIR=/code/EdgeCrafter/ecdetseg/output/ecdet_l_person_car_animal_85_bs128_ep80_416_768_full_val
-mkdir -p "${OUTPUT_DIR}" "${OUTPUT_DIR}/summary"
+    if [ "${GPUS}" -gt 1 ]; then
+      exec torchrun --standalone --nproc_per_node="${GPUS}" \
+        "${ROOT}/ecdetseg/train.py" \
+        -c "${CONFIG}" \
+        -r "${RESUME}" \
+        --use-amp \
+        --seed=0 \
+        --output-dir "${OUTPUT_DIR}" \
+        --summary-dir "${OUTPUT_DIR}/summary" \
+        "$@"
+    fi
 
-model_path=/code/EdgeCrafter/ecdetseg/output/ecdet_l_person_car_animal_85_bs128_ep80_416_768_full/last.pth
+    exec python "${ROOT}/ecdetseg/train.py" \
+      -c "${CONFIG}" \
+      -d "${DEVICE:-cuda:0}" \
+      -r "${RESUME}" \
+      --use-amp \
+      --seed=0 \
+      --output-dir "${OUTPUT_DIR}" \
+      --summary-dir "${OUTPUT_DIR}/summary" \
+      "$@"
+    ;;
 
-nohup torchrun --standalone --nproc_per_node=8   "${SCRIPT_DIR}/train.py"   \
-    -c "${CONFIG}"   --test-only   \
-    --use-amp   --seed=0   -r ${model_path}    --output-dir "${OUTPUT_DIR}"    \
-    --summary-dir "${OUTPUT_DIR}/summary"    \
-    > "${OUTPUT_DIR}/val${count}.txt" 2>&1 &
+  *)
+    echo "Usage: $0 {train|eval|resume} [train.py overrides]" >&2
+    echo "  train   - 从头开始训练（使用预训练权重）" >&2
+    echo "  eval    - 评估模型（使用 OUTPUT_DIR/last.pth）" >&2
+    echo "  resume  - 从断点续训（使用 OUTPUT_DIR/last.pth）" >&2
+    exit 2
+    ;;
+esac
 
-
-# # 二阶段低学习率精调-----------------------------------------------
-# # 基于第一阶段 best.pth 继续榨性能，推荐优先使用这一段。
-# # 与 resume 的区别：这里会重新开始一个更短、更低学习率的新阶段，而不是原样接着跑老日程。
-# STAGE1_DIR=/code/EdgeCrafter/ecdetseg/output/ecdet_l_person_car_animal_85_bs128
-# OUTPUT_DIR=/code/EdgeCrafter/ecdetseg/output/ecdet_l_person_car_animal_85_stage2
-# mkdir -p "${OUTPUT_DIR}" "${OUTPUT_DIR}/summary"
-
-# model_path=${STAGE1_DIR}/best.pth
-# nohup torchrun --standalone --nproc_per_node=8    "${SCRIPT_DIR}/train.py"    \
-#     -c "${SCRIPT_DIR}/configs/ecdet/ecdet_l_person_car_animal_85_stage2.yml"    \
-#     --use-amp    --seed=0    -r ${model_path}    --output-dir "${OUTPUT_DIR}"    \
-#     --summary-dir "${OUTPUT_DIR}/summary"    \
-#     > "${OUTPUT_DIR}/train_stage2.txt" 2>&1 &
-
-# 真正断点续训-----------------------------------------------
-# 只有在第一阶段意外中断、想按原 schedule 接着跑时才用 resume。
-# OUTPUT_DIR=/code/EdgeCrafter/ecdetseg/output/ecdet_l_person_car_animal_85_bs128
-# mkdir -p "${OUTPUT_DIR}" "${OUTPUT_DIR}/summary"
-
-# model_path=${OUTPUT_DIR}/last.pth
-# nohup torchrun --standalone --nproc_per_node=8    "${SCRIPT_DIR}/train.py"   \
-#     -c "${SCRIPT_DIR}/configs/ecdet/ecdet_l_person_car_animal_85.yml"    \
-#     --use-amp    --seed=0    -r ${model_path}    --output-dir "${OUTPUT_DIR}"    \
-#     --summary-dir "${OUTPUT_DIR}/summary"    \
-#     > "${OUTPUT_DIR}/train_resume.txt" 2>&1 &
+# # 终止
+# pkill -f "ecdetpose_l_person_car_animal_85_detonly"

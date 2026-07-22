@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT=/code/EdgeCrafter
 DATASET_ROOT=${DATASET_ROOT:-${ROOT}/dataset/body_pose}
 CONFIG=${CONFIG:-${ROOT}/ecdetpose/configs/ecdetpose/ecdetpose_l_body_pose_multitask.yml}
-OUTPUT_DIR=${OUTPUT_DIR:-${ROOT}/ecdetpose/output/ecdetpose_l_body_pose_multitask}
+OUTPUT_DIR=${OUTPUT_DIR:-${ROOT}/ecdetpose/output/ecdetpose_l_body_pose_multitask_test}
 DET_CKPT=${DET_CKPT:-${ROOT}/checkpoints/ecdet_l.pth}
 POSE_CKPT=${POSE_CKPT:-${ROOT}/checkpoints/ecpose_l.pth}
 GPUS=${GPUS:-8}
@@ -22,20 +22,36 @@ case "${1:-train}" in
     mkdir -p "${OUTPUT_DIR}" "${OUTPUT_DIR}/summary"
     # 是否多卡运行判断
     if [ "${GPUS}" -gt 1 ]; then
-      exec torchrun --standalone --nproc_per_node="${GPUS}" "${ROOT}/ecdetpose/train.py" \
-        -c "${CONFIG}" --det-tuning "${DET_CKPT}" --pose-tuning "${POSE_CKPT}" \
-        --shared-init pose --output-dir "${OUTPUT_DIR}" --summary-dir "${OUTPUT_DIR}/summary" "$@"
+      exec torchrun --standalone --nproc_per_node="${GPUS}" \
+        "${ROOT}/ecdetpose/train.py" \
+        -c "${CONFIG}" \
+        --det-tuning "${DET_CKPT}" \
+        --pose-tuning "${POSE_CKPT}" \
+        --shared-init pose \
+        --output-dir "${OUTPUT_DIR}" \
+        --summary-dir "${OUTPUT_DIR}/summary" \
+        "$@"
     fi
     exec python "${ROOT}/ecdetpose/train.py" \
-      -c "${CONFIG}" -d "${DEVICE:-cuda:0}" --det-tuning "${DET_CKPT}" --pose-tuning "${POSE_CKPT}" \
-      --shared-init pose --output-dir "${OUTPUT_DIR}" --summary-dir "${OUTPUT_DIR}/summary" "$@"
+      -c "${CONFIG}" \
+      -d "${DEVICE:-cuda:0}" \
+      --det-tuning "${DET_CKPT}" \
+      --pose-tuning "${POSE_CKPT}" \
+      --shared-init pose \
+      --output-dir "${OUTPUT_DIR}" \
+      --summary-dir "${OUTPUT_DIR}/summary" \
+      "$@"
     ;;
   eval)
     shift || true
     RESUME=${RESUME:-${OUTPUT_DIR}/last.pth}
     test -f "${RESUME}" || { echo "Missing checkpoint: ${RESUME}" >&2; exit 1; }
-    exec python "${ROOT}/ecdetpose/train.py" -c "${CONFIG}" -d "${DEVICE:-cuda:0}" \
-      -r "${RESUME}" --test-only "$@"
+    exec python "${ROOT}/ecdetpose/train.py" \
+      -c "${CONFIG}" \
+      -d "${DEVICE:-cuda:0}" \
+      -r "${RESUME}" \
+      --test-only \
+      "$@"
     ;;
   recover)
     shift || true
@@ -44,16 +60,27 @@ case "${1:-train}" in
     test -f "${TUNING}" || { echo "Missing checkpoint: ${TUNING}" >&2; exit 1; }
     mkdir -p "${RECOVERY_OUTPUT_DIR}" "${RECOVERY_OUTPUT_DIR}/summary"
     if [ "${GPUS}" -gt 1 ]; then
-      exec torchrun --standalone --nproc_per_node="${GPUS}" "${ROOT}/ecdetpose/train.py" \
-        -c "${CONFIG}" -t "${TUNING}" --output-dir "${RECOVERY_OUTPUT_DIR}" \
-        --summary-dir "${RECOVERY_OUTPUT_DIR}/summary" "$@"
+      exec torchrun --standalone --nproc_per_node="${GPUS}" \
+        "${ROOT}/ecdetpose/train.py" \
+        -c "${CONFIG}" \
+        -t "${TUNING}" \
+        --output-dir "${RECOVERY_OUTPUT_DIR}" \
+        --summary-dir "${RECOVERY_OUTPUT_DIR}/summary" \
+        "$@"
     fi
-    exec python "${ROOT}/ecdetpose/train.py" -c "${CONFIG}" -d "${DEVICE:-cuda:0}" \
-      -t "${TUNING}" --output-dir "${RECOVERY_OUTPUT_DIR}" \
-      --summary-dir "${RECOVERY_OUTPUT_DIR}/summary" "$@"
+    exec python "${ROOT}/ecdetpose/train.py" \
+      -c "${CONFIG}" \
+      -d "${DEVICE:-cuda:0}" \
+      -t "${TUNING}" \
+      --output-dir "${RECOVERY_OUTPUT_DIR}" \
+      --summary-dir "${RECOVERY_OUTPUT_DIR}/summary" \
+      "$@"
     ;;
   *)
     echo "Usage: $0 {train|eval|recover} [train.py overrides]" >&2
     exit 2
     ;;
 esac
+
+# # 终止
+# pkill -f "ecdetpose_l_person_car_animal_85_detonly"

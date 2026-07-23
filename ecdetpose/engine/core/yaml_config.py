@@ -64,7 +64,7 @@ class YAMLConfig(BaseConfig):
 
     @property
     def lr_scheduler(self, ) -> optim.lr_scheduler.LRScheduler:
-        if self._lr_scheduler is None and 'lr_scheduler' in self.yaml_cfg:
+        if self._lr_scheduler is None and self.yaml_cfg.get('lr_scheduler') is not None:
             self._lr_scheduler = create('lr_scheduler', self.global_cfg, optimizer=self.optimizer)
         return super().lr_scheduler
 

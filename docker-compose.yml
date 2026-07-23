@@ -15,6 +15,7 @@ services:
       - /data/sun/EdgeCrafter:/code/EdgeCrafter  # 挂载本地的 app 目录到容器内
       - /data/sun/.claude:/code/EdgeCrafter/.claude  # 挂载本地的 .claude 目录到容器内
       - /data/sun/.codex:/code/EdgeCrafter/.codex  # 挂载本地的 .codex 目录到容器内
+      - /data/sun/.vscode:/code/EdgeCrafter/.vscode  # 挂载本地的 .codex 目录到容器内
       - /data/datasets:/code/EdgeCrafter/dataset
 
     environment:  # 改为 environment

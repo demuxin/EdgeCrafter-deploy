@@ -10,6 +10,7 @@ from torch.cuda.amp.grad_scaler import GradScaler
 
 from .. import data  # noqa: F401 - register datasets, transforms, and dataloaders
 from ..misc import MetricLogger, SmoothedValue, dist_utils, stats
+from ..optim.lr_scheduler import FlatCosineLRScheduler
 from ._solver import BaseSolver, remove_module_prefix
 
 
@@ -573,6 +574,23 @@ class DetPoseSolver(BaseSolver):
         print(model_stats)
         print("-" * 42 + "Start det-pose training" + "-" * 43)
 
+        self.self_lr_scheduler = False
+        if args.lrsheduler is not None:
+            iter_per_epoch = len(self.train_dataloader)
+            warmup_iter = min(args.warmup_iter, 3 * iter_per_epoch)
+            stop_epoch = args.no_aug_epoch if args.no_aug_epoch is not None else args.epochs
+            flat_epoch = args.flat_epoch if args.flat_epoch is not None else 0
+            self.lr_scheduler = FlatCosineLRScheduler(
+                self.optimizer,
+                args.lr_gamma,
+                iter_per_epoch,
+                total_epochs=args.epochs,
+                warmup_iter=warmup_iter,
+                flat_epochs=flat_epoch,
+                no_aug_epochs=args.epochs - stop_epoch,
+            )
+            self.self_lr_scheduler = True
+
         start_time = time.time()
         start_epoch = self.last_epoch + 1
         scaler = GradScaler(enabled=bool(args.use_amp))
@@ -604,7 +622,7 @@ class DetPoseSolver(BaseSolver):
             train_stats = self.train_one_epoch(epoch, scaler)
             self.last_epoch += 1
 
-            if self.lr_scheduler is not None:
+            if self.lr_scheduler is not None and not self.self_lr_scheduler:
                 self.lr_scheduler.step()
 
             module = self.ema.module if self.ema else self.model
@@ -711,7 +729,10 @@ class DetPoseSolver(BaseSolver):
             if self.ema is not None:
                 self.ema.update(self.model)
 
-            if self.lr_warmup_scheduler is not None:
+            if self.self_lr_scheduler:
+                global_step = epoch * len(self.train_dataloader) + i
+                self.lr_scheduler.step(global_step, self.optimizer)
+            elif self.lr_warmup_scheduler is not None:
                 self.lr_warmup_scheduler.step()
 
             loss_dict_reduced = dist_utils.reduce_dict(loss_dict)

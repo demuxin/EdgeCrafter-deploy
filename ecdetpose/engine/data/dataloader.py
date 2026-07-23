@@ -162,11 +162,12 @@ class BatchImageCollateFunction(BaseCollateFunction):
             updated_targets = deepcopy(targets)
 
             for i, _ in enumerate(targets):
-                # Combine boxes, labels, and areas from original and shifted targets
-                updated_targets[i]['boxes'] = torch.cat([targets[i]['boxes'], shifted_targets[i]['boxes']], dim=0)
-                updated_targets[i]['keypoints'] = torch.cat([targets[i]['keypoints'], shifted_targets[i]['keypoints']], dim=0)
-                updated_targets[i]['labels'] = torch.cat([targets[i]['labels'], shifted_targets[i]['labels']], dim=0)
-                updated_targets[i]['area'] = torch.cat([targets[i]['area'], shifted_targets[i]['area']], dim=0)
+                # Keep every per-instance field aligned with the concatenated boxes.
+                for key in ('boxes', 'keypoints', 'labels', 'area', 'pose_mask', 'iscrowd', 'masks'):
+                    if key in targets[i] and key in shifted_targets[i]:
+                        updated_targets[i][key] = torch.cat(
+                            [targets[i][key], shifted_targets[i][key]], dim=0
+                        )
 
                 # Add mixup ratio to targets
                 updated_targets[i]['mixup'] = torch.tensor(
@@ -176,7 +177,7 @@ class BatchImageCollateFunction(BaseCollateFunction):
 
             targets = updated_targets
 
-            if self.vis_save and self.vis_image_number < self.max_vis_image_number:
+            if self.data_vis and self.vis_folder and self.vis_image_number < self.max_vis_image_number:
                 for i in range(len(updated_targets)):
                     image_tensor = images[i]
                     image_tensor_uint8 = ((image_tensor - image_tensor.min()) / (image_tensor.max() - image_tensor.min()) * 255).type(torch.uint8)

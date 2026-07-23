@@ -3,11 +3,11 @@ set -euo pipefail
 
 ROOT=/code/EdgeCrafter
 DATASET_ROOT=${DATASET_ROOT:-${ROOT}/dataset/body_pose}
-CONFIG=${CONFIG:-${ROOT}/ecdetpose/configs/ecdetpose/ecdetpose_l_body_pose_multitask.yml}
-OUTPUT_DIR=${OUTPUT_DIR:-${ROOT}/ecdetpose/output/ecdetpose_l_body_pose_multitask_test}
+CONFIG=${CONFIG:-${ROOT}/ecdetpose/configs/ecdetpose/ecdetpose_l_body_pose_multitask_ecdet_matched.yml}
+OUTPUT_DIR=${OUTPUT_DIR:-${ROOT}/ecdetpose/output/ecdetpose_l_body_pose_multitask_det_matched}
 DET_CKPT=${DET_CKPT:-${ROOT}/checkpoints/ecdet_l.pth}
 POSE_CKPT=${POSE_CKPT:-${ROOT}/checkpoints/ecpose_l.pth}
-GPUS=${GPUS:-8}
+GPUS=${GPUS:-6}
 
 # 参数判断
 case "${1:-train}" in
@@ -15,10 +15,10 @@ case "${1:-train}" in
     # shift表示将位置参数（$1、$2、$3...）向左移动
     # || true表示即使最后没有参数了，也不报错，继续循环
     shift || true
-    if [ $((16 % GPUS)) -ne 0 ]; then
-      echo "GPUS (${GPUS}) must divide total_batch_size (16)." >&2
-      exit 2
-    fi
+    # if [ $((16 % GPUS)) -ne 0 ]; then
+    #   echo "GPUS (${GPUS}) must divide total_batch_size (16)." >&2
+    #   exit 2
+    # fi
     mkdir -p "${OUTPUT_DIR}" "${OUTPUT_DIR}/summary"
     # 是否多卡运行判断
     if [ "${GPUS}" -gt 1 ]; then
@@ -27,7 +27,7 @@ case "${1:-train}" in
         -c "${CONFIG}" \
         --det-tuning "${DET_CKPT}" \
         --pose-tuning "${POSE_CKPT}" \
-        --shared-init pose \
+        --shared-init det \
         --output-dir "${OUTPUT_DIR}" \
         --summary-dir "${OUTPUT_DIR}/summary" \
         "$@"

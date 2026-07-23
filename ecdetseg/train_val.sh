@@ -3,10 +3,10 @@ set -euo pipefail
 
 ROOT=/code/EdgeCrafter
 DATASET_ROOT=${DATASET_ROOT:-${ROOT}/dataset}
-CONFIG=${CONFIG:-${ROOT}/ecdetseg/configs/ecdet/ecdet_l_person_car_animal_85.yml}
-OUTPUT_DIR=${OUTPUT_DIR:-${ROOT}/ecdetseg/output/ecdet_l_person_car_animal_85}
+CONFIG=${CONFIG:-${ROOT}/ecdetseg/configs/ecdet/ecdet_l_body_pose.yml}
+OUTPUT_DIR=${OUTPUT_DIR:-${ROOT}/ecdetseg/output/ecdet_l_body_pose}
 CKPT=${CKPT:-${ROOT}/checkpoints/ecdet_l.pth}
-GPUS=${GPUS:-8}
+GPUS=${GPUS:-6}
 
 case "${1:-train}" in
   train)

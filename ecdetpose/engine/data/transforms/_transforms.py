@@ -213,9 +213,10 @@ def pad(image, target, padding):
 
 @register()
 class RandomZoomOut(object):
-    def __init__(self, p=0.5, side_range=[1, 2.5]):
+    def __init__(self, p=0.5, side_range=[1, 2.5], fill=0):
         self.p = p
         self.side_range = side_range
+        self.fill = fill
 
     def __call__(self, img, target):
         if random.random() < self.p:
@@ -409,7 +410,47 @@ class RandomIoUCrop(T.RandomIoUCrop):
         if torch.rand(1) >= self.p:
             return inputs if len(inputs) > 1 else inputs[0]
 
-        return super().forward(*inputs)
+        image, target = inputs
+        boxes = target["boxes"]
+        if not isinstance(boxes, BoundingBoxes):
+            boxes = convert_to_tv_tensor(boxes, "boxes", spatial_size=image.size[::-1])
+        params = self.make_params([image, boxes])
+        if not params:
+            return image, target
+
+        top, left = params["top"], params["left"]
+        height, width = params["height"], params["width"]
+        keep = params["is_within_crop_area"]
+        image = F.crop(image, top, left, height, width)
+        target = target.copy()
+
+        boxes = target["boxes"] - torch.tensor([left, top, left, top], dtype=target["boxes"].dtype)
+        boxes = boxes.reshape(-1, 2, 2)
+        boxes = torch.maximum(boxes, torch.zeros(2, dtype=boxes.dtype, device=boxes.device))
+        boxes = torch.minimum(boxes, torch.tensor([width, height], dtype=boxes.dtype, device=boxes.device))
+        boxes = boxes.reshape(-1, 4)
+        target["boxes"] = boxes[keep]
+        target["area"] = (target["boxes"][:, 2:] - target["boxes"][:, :2]).clamp(min=0).prod(dim=1)
+
+        if "keypoints" in target:
+            keypoints = target["keypoints"][keep].clone()
+            keypoints[..., :2] -= torch.tensor([left, top], dtype=keypoints.dtype)
+            in_crop = (
+                (keypoints[..., 0] >= 0)
+                & (keypoints[..., 0] <= width)
+                & (keypoints[..., 1] >= 0)
+                & (keypoints[..., 1] <= height)
+            )
+            keypoints[..., 2] *= in_crop
+            target["keypoints"] = torch.where(keypoints[..., 2:] != 0, keypoints, 0)
+
+        for key in ("labels", "iscrowd", "pose_mask"):
+            if key in target:
+                target[key] = target[key][keep]
+        if "masks" in target:
+            target["masks"] = F.crop(target["masks"][keep], top, left, height, width)
+        target["size"] = torch.tensor([height, width])
+        return image, target
 
 
 @register()

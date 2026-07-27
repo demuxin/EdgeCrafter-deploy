@@ -687,8 +687,13 @@ class DETRTransformer(nn.Module):
                 img_dim=samples.shape[-2:],
                 device=feats[0].device
                 )
-            tgt_pose = torch.cat([input_query_label, tgt_pose], dim=1)
-            refpoint_pose_sigmoid = torch.cat([input_query_pose.sigmoid(), refpoint_pose_sigmoid], dim=1)
+            # When all targets have empty labels, prepare_for_cdn returns None;
+            # skip denoising in this case.
+            if input_query_label is not None:
+                tgt_pose = torch.cat([input_query_label, tgt_pose], dim=1)
+                refpoint_pose_sigmoid = torch.cat([input_query_pose.sigmoid(), refpoint_pose_sigmoid], dim=1)
+            else:
+                input_query_label = input_query_pose = attn_mask = dn_meta = None
         else:
             input_query_label = input_query_pose = attn_mask = dn_meta = None
         # Denoising ends here
@@ -734,7 +739,7 @@ class DETRTransformer(nn.Module):
         if self.training and dn_meta is not None:
             # flattenting (L, bs, nq, np, 2) -> (L, bs, nq, np * 2)
             out_pre_poses = out_pre_poses.flatten(-2)
-            
+
             dn_out_poses, out_poses = torch.split(out_poses,[dn_meta['pad_size'], self.num_queries], dim=2)
             dn_out_logits, out_logits = torch.split(out_logits, [dn_meta['pad_size'], self.num_queries], dim=2)
 
@@ -743,6 +748,8 @@ class DETRTransformer(nn.Module):
 
             dn_out_pre_poses, out_pre_poses = torch.split(out_pre_poses,[dn_meta['pad_size'], self.num_queries], dim=1)
             dn_out_pre_scores, out_pre_scores = torch.split(out_pre_scores, [dn_meta['pad_size'], self.num_queries], dim=1)
+        else:
+            out_refs = out_references
 
         out = {'pred_logits': out_logits[-1], 'pred_keypoints': out_poses[-1]}
         if self.eval_aux:

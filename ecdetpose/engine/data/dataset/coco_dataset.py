@@ -180,7 +180,9 @@ class ConvertCocoPolysToMask(object):
         keypoints = [obj["keypoints"] for obj in anno] if has_keypoints else None
         boxes = [obj["bbox"] for obj in anno]
         if keypoints is not None:
-            keypoints = torch.as_tensor(keypoints, dtype=torch.float32).reshape(-1, 17, 3)
+            keypoints = torch.as_tensor(keypoints, dtype=torch.float32)
+            num_kpts = keypoints.shape[-1] // 3
+            keypoints = keypoints.reshape(-1, num_kpts, 3)
         # guard against no boxes via resizing
         boxes = torch.as_tensor(boxes, dtype=torch.float32).reshape(-1, 4)
         boxes[:, 2:] += boxes[:, :2]

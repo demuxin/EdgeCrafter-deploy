@@ -46,6 +46,10 @@ class DETRPoseHungarianMatcher(nn.Module):
                 .79, .79, .72, .72, .62, .62, 1.07, 1.07, .87, .87, .89, .89,
                 .79, .79
             ]) / 10.0
+        elif num_body_points==5:
+            self.sigmas = np.array([
+                .25, .25, .26, .25, .25
+            ], dtype=np.float32) / 10.0
         else:
             raise NotImplementedError
 
@@ -80,7 +84,7 @@ class DETRPoseHungarianMatcher(nn.Module):
             kpt_gts = Z_gt.reshape(-1, Z_gt.size(-1) // 2, 2)
             squared_distance = (kpt_preds[:, None, :, 0] - kpt_gts[None, :, :, 0]) ** 2 + \
                                (kpt_preds[:, None, :, 1] - kpt_gts[None, :, :, 1]) ** 2
-            squared_distance0 = squared_distance / (tgt_area[:, None] * variances[None, :] * 2)
+            squared_distance0 = squared_distance / (tgt_area[:, None].clamp(min=1e-6) * variances[None, :] * 2)
             squared_distance1 = torch.exp(-squared_distance0)
             squared_distance1 = squared_distance1 * V_gt
             oks = squared_distance1.sum(dim=-1) / (V_gt.sum(dim=-1) + 1e-6)
@@ -100,6 +104,10 @@ class DETRPoseHungarianMatcher(nn.Module):
 
         # Final cost matrix
         sizes = [len(v["boxes"]) for v in targets]
+        # Replace NaN/Inf values in cost matrix to avoid linear_sum_assignment failure
+        nan_mask = torch.isnan(C) | torch.isinf(C)
+        if nan_mask.any():
+            C = torch.where(nan_mask, torch.tensor(1e8, dtype=C.dtype, device=C.device), C)
         indices = [linear_sum_assignment(c[i]) for i, c in enumerate(C.split(sizes, -1))]
 
         if tgt_ids.shape[0] > 0:

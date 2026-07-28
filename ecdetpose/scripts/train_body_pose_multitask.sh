@@ -2,12 +2,13 @@
 set -euo pipefail
 
 ROOT=/code/EdgeCrafter
-DATASET_ROOT=${DATASET_ROOT:-${ROOT}/dataset/body_pose}
 CONFIG=${CONFIG:-${ROOT}/ecdetpose/configs/ecdetpose/ecdetpose_l_body_pose_multitask_ecdet_matched.yml}
 OUTPUT_DIR=${OUTPUT_DIR:-${ROOT}/ecdetpose/output/ecdetpose_l_body_pose_multitask_det_matched}
+# CONFIG=${CONFIG:-${ROOT}/ecdetpose/configs/ecdetpose/ecdetpose_l_face_detk_multitask_ecdet_matched.yml}
+# OUTPUT_DIR=${OUTPUT_DIR:-${ROOT}/ecdetpose/output/ecdetpose_l_face_detk_multitask_det_matched}
 DET_CKPT=${DET_CKPT:-${ROOT}/checkpoints/ecdet_l.pth}
 POSE_CKPT=${POSE_CKPT:-${ROOT}/checkpoints/ecpose_l.pth}
-GPUS=${GPUS:-6}
+GPUS=${GPUS:-8}
 
 # 参数判断
 case "${1:-train}" in

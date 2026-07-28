@@ -34,9 +34,13 @@ def get_sigmas(num_keypoints, device):
         sigmas = np.array([
             1.07, 1.07, 0.67
         ]) / 10.0
+    elif num_keypoints == 5:
+        sigmas = np.array([
+            .25, .25, .26, .25, .25
+        ], dtype=np.float32) / 10.0
     else:
         raise ValueError(f'Unsupported keypoints number {num_keypoints}')
-    sigmas = np.concatenate([[0.1], sigmas]) # for the center of the human
+    sigmas = np.concatenate([[0.1], sigmas])  # 代表 bbox 中心点, 用于 denoising 中为目标中心点加噪
     sigmas = torch.tensor(sigmas, device=device, dtype=torch.float32)
     return sigmas[None, :, None]
 

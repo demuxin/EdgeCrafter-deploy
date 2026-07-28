@@ -23,6 +23,10 @@ Pose 不使用 detection 的框、不 crop、不做级联；两条分支只共�
 
 默认使用 COCO person keypoints 标注训练：检测分支训练 person box，pose 分支训练 17 点姿态。检测 checkpoint 仍可初始化 80 类 head，但这个默认训练集只会继续监督 person 类。
 
+预训练模型下载：
+- https://github.com/capsule2077/edgecrafter/releases/download/edgecrafterv1/ecdet_l.pth
+- https://github.com/capsule2077/edgecrafter/releases/download/edgecrafterv1/ecpose_l.pth
+
 ```bash
 bash /code/EdgeCrafter/ecdetpose/scripts/train_detpose.sh
 ```
@@ -111,8 +115,3 @@ bash /code/EdgeCrafter/ecdetpose/scripts/train_detonly_person_car_animal_sample_
 ```
 
 stage2 会从 stage1 的 `last.pth` resume，继续冻结 pose decoder，但用 `1e-6` 的极小学习率解冻 `backbone + encoder`，让共享特征轻微适配检测任务。
-
-
-注意：
-cv环境问题
-apt-get install -y libglib2.0-0

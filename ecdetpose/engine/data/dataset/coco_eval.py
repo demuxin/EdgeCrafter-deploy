@@ -52,6 +52,19 @@ class CocoEvaluator(object):
             results = self.prepare(predictions, iou_type)
             coco_eval = self.coco_eval[iou_type]
 
+            # Patch kpt_oks_sigmas for non-17 keypoint datasets (e.g. 5 face keypoints)
+            if iou_type == 'keypoints' and results:
+                num_kpts = len(results[0]['keypoints']) // 3
+                if num_kpts == 5:
+                    coco_eval.params.kpt_oks_sigmas = np.array([
+                        .025, .025, .026, .025, .025
+                    ])
+                elif num_kpts == 14:
+                    coco_eval.params.kpt_oks_sigmas = np.array([
+                        .079, .079, .072, .072, .062, .062, .107, .107, .087, .087, .089, .089,
+                        .079, .079
+                    ])
+
             # suppress pycocotools prints
             with open(os.devnull, 'w') as devnull:
                 with contextlib.redirect_stdout(devnull):

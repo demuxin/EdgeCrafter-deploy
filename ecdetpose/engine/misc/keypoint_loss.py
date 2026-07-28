@@ -61,6 +61,10 @@ class OKSLoss(nn.Module):
             self.sigmas = np.array([
                 1.07, 1.07, 0.67
             ]) / 10.0
+        elif num_keypoints == 5:
+            self.sigmas = np.array([
+                .25, .25, .26, .25, .25
+            ], dtype=np.float32) / 10.0
         else:
             raise ValueError(f'Unsupported keypoints number {num_keypoints}')
 

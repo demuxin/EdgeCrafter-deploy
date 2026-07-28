@@ -105,10 +105,21 @@ def hflip(image, target):
         target["boxes"] = boxes
 
     if "keypoints" in target:
-        flip_pairs = [[1, 2], [3, 4], [5, 6], [7, 8],
-                           [9, 10], [11, 12], [13, 14], [15, 16]]
-        # flip_pairs = [[0, 1], [2, 3], [4, 5], [6, 7], [8, 9], [10, 11]]
         keypoints = target["keypoints"]
+        num_kpts = keypoints.shape[1]
+
+        # Flip pairs for different keypoint counts
+        if num_kpts == 17:  # COCO body
+            flip_pairs = [[1, 2], [3, 4], [5, 6], [7, 8],
+                          [9, 10], [11, 12], [13, 14], [15, 16]]
+        elif num_kpts == 14:  # CrowdPose
+            flip_pairs = [[0, 1], [2, 3], [4, 5], [6, 7], [8, 9], [10, 11]]
+        elif num_kpts == 5:
+            # 5 face keypoints: left-eye, right-eye, nose, left-mouth, right-mouth
+            flip_pairs = [[0, 1], [3, 4]]
+        else:
+            flip_pairs = []
+
         # keypoints[:,:,0] = w - keypoints[:,:, 0]
         keypoints[:,:,0] = torch.where(keypoints[..., -1]!=0, w - keypoints[:,:, 0]-1, 0)
         for pair in flip_pairs:

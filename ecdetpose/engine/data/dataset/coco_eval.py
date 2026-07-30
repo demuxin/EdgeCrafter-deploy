@@ -204,11 +204,11 @@ def merge(img_ids, eval_imgs):
         merged_eval_imgs.extend(p)
 
 
-    merged_img_ids = np.array(merged_img_ids)
-    merged_eval_imgs = np.concatenate(merged_eval_imgs, axis=2).ravel()
-    # merged_eval_imgs = np.array(merged_eval_imgs).T.ravel()
-
-    # keep only unique (and in sorted order) images
+    # Keep image ids and evaluation columns aligned when DistributedSampler
+    # pads the validation set with repeated samples.
+    merged_img_ids = np.asarray(merged_img_ids)
+    merged_eval_imgs = np.concatenate(merged_eval_imgs, axis=2)
     merged_img_ids, idx = np.unique(merged_img_ids, return_index=True)
+    merged_eval_imgs = merged_eval_imgs[..., idx]
 
-    return merged_img_ids.tolist(), merged_eval_imgs.tolist()
+    return merged_img_ids.tolist(), merged_eval_imgs.ravel().tolist()

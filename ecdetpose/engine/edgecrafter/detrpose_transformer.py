@@ -736,9 +736,13 @@ class DETRTransformer(nn.Module):
         if not self.deploy:
             out_poses = out_poses.flatten(-2)
 
+        # The preliminary pose head returns (bs, nq, np, 2), unlike the
+        # decoder outputs which are flattened just above.  It must have the
+        # same (bs, nq, np * 2) layout whether denoising is present or not:
+        # batches without pose targets do not create dn_meta.
+        out_pre_poses = out_pre_poses.flatten(-2)
+
         if self.training and dn_meta is not None:
-            # flattenting (L, bs, nq, np, 2) -> (L, bs, nq, np * 2)
-            out_pre_poses = out_pre_poses.flatten(-2)
 
             dn_out_poses, out_poses = torch.split(out_poses,[dn_meta['pad_size'], self.num_queries], dim=2)
             dn_out_logits, out_logits = torch.split(out_logits, [dn_meta['pad_size'], self.num_queries], dim=2)

@@ -139,7 +139,10 @@ clip_max_norm: 0.1
 print_freq: 200
 checkpoint_freq: 20
 sync_bn: True
-find_unused_parameters: False
+# A rank can receive a batch with no pose-supervised instances. In that case
+# the pose denoising branch is absent on that rank, so DDP must track unused
+# parameters before reducing gradients.
+find_unused_parameters: True
 use_amp: True
 use_ema: True
 ema:

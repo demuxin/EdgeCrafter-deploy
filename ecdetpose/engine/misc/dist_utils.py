@@ -190,12 +190,25 @@ def reduce_dict(data, avg=True):
         return data
 
     with torch.no_grad():
-        keys, values = [], []
-        for k in sorted(data.keys()):
-            keys.append(k)
-            values.append(data[k])
+        # Some training branches are conditional on the local batch.  For
+        # example, a rank with no pose targets has no pose DN losses while
+        # other ranks do.  Build the same loss-key set on every rank before
+        # calling all_reduce; otherwise NCCL receives differently sized
+        # tensors and waits until its watchdog times out.
+        local_keys = sorted(data.keys())
+        key_lists = [None] * world_size
+        torch.distributed.all_gather_object(key_lists, local_keys)
+        keys = sorted({key for key_list in key_lists for key in key_list})
 
-        values = torch.stack(values, dim=0)
+        if not keys:
+            return data
+
+        reference = next(iter(data.values()))
+        values = torch.stack(
+            [data[key] if key in data else torch.zeros_like(reference) for key in keys],
+            dim=0,
+        )
+
         torch.distributed.all_reduce(values)
 
         if avg is True:

@@ -1,9 +1,17 @@
 """
 ECDetPose Torch inference.
 
-Two modes are supported:
+Modes:
 1. inference-only: load ecdet_l.pth + ecpose_l.pth and share det/pose backbone by option.
 2. fine-tuned: load a multitask checkpoint saved by ecdetpose/train.py.
+3. --merged: model outputs the single merged tensor [B, N, 6+3K] (in-graph geometric
+   association, skips the postprocessor). Rows = det queries with
+   [cls, xyxy, conf, kpts(x,y,vis)]; vis>0 rows generate associated poses.
+
+Example (merged mode):
+    python tools/inference/torch_inf.py -i /path/to/multi_person.jpg \
+        -c configs/ecdetpose/ecdetpose_l_body_pose_multitask_ecdet_matched.yml \
+        -r /path/to/best.pth --merged
 """
 
 import concurrent.futures
@@ -95,6 +103,9 @@ def build_model(args, device):
     cfg = YAMLConfig(args.config)
     if "ViTAdapter" in cfg.yaml_cfg:
         cfg.yaml_cfg["ViTAdapter"]["skip_load_backbone"] = True
+    if getattr(args, "merged", False):
+        # 图内几何关联单输出模式：模型直接返回 [B, N, 6+3K] 张量，不经过 postprocessor
+        cfg.yaml_cfg["ECDetPose"]["merged_output"] = True
     model = cfg.model
 
     if args.resume:
@@ -104,7 +115,7 @@ def build_model(args, device):
 
     model = model.deploy().to(device)
     model.eval()
-    postprocessor = cfg.postprocessor.deploy().to(device)
+    postprocessor = None if getattr(args, "merged", False) else cfg.postprocessor.deploy().to(device)
     return model, postprocessor, tuple(cfg.yaml_cfg["eval_spatial_size"])
 
 
@@ -121,11 +132,33 @@ class ECDetPoseInferencer:
             T.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
         ])
 
+    def _infer_merged(self, merged, image_size):
+        """merged: [1, N, 6+3K] 单张量（图内几何关联）；行 = det query，含 cls/xyxy/conf/kpts(x,y,vis)。"""
+        w, h = image_size
+        K = (merged.shape[-1] - 6) // 3
+        row = merged[0].detach().cpu()  # [N, 6+3K]
+        keep = row[:, 5] > self.det_thresh
+        det_results, pose_results = [], []
+        for i, r in enumerate(row[keep]):
+            box = r[1:5].numpy() * np.array([w, h, w, h])            # 归一化 → 绝对坐标
+            det_results.append(DetResult(label=int(r[0].item()), score=float(r[5].item()), box=box))
+            kpts = r[6:].reshape(K, 3).numpy()
+            kpts[:, :2] *= np.array([w, h])                          # 归一化 → 绝对坐标
+            if (kpts[:, 2] > 0).any():                               # 该行有真实关键点
+                pose_results.append(PoseResult(label=int(r[0].item()), score=float(r[5].item()),
+                                               keypoints=kpts, det_pos=i))
+        return det_results, pose_results
+
     @torch.no_grad()
     def infer(self, image: Image.Image):
         orig_sizes = torch.tensor([[image.size[0], image.size[1]]], device=self.device, dtype=torch.int64)
         tensor = self.transforms(image).unsqueeze(0).to(self.device)
         raw_outputs = self.model(tensor)
+
+        if self.postprocessor is None:
+            # merged_output 模式：模型直接输出单张量 [B, N, 6+3K]
+            return self._infer_merged(raw_outputs, image.size)
+
         outputs = self.postprocessor(raw_outputs, orig_sizes)
 
         det_labels, det_boxes, det_scores = outputs["det"]
@@ -235,7 +268,9 @@ def process_image(inferencer, path):
     output_path = path.with_stem(f"{path.stem}_torch_detpose_inference")
     Image.fromarray(out_np.astype(np.uint8)).save(output_path, quality=95, subsampling=0)
     print(f"Saved result to {output_path}")
-    print(f"Detected {len(det_results)} boxes and {len(pose_results)} poses")
+    associated = sum(1 for p in pose_results if p.det_pos >= 0)
+    print(f"Detected {len(det_results)} boxes and {len(pose_results)} poses "
+          f"({associated} poses associated to boxes)")
 
 
 def process_image_dir(inferencer, dir_path):
@@ -336,6 +371,10 @@ if __name__ == "__main__":
     parser.add_argument("--pose-resume", default="/code/EdgeCrafter/checkpoints/ecpose_l.pth")
     parser.add_argument("--shared-init", choices=["det", "pose"], default="det")
     parser.add_argument("--det-thresh", type=float, default=0.25)
-    parser.add_argument("--pose-thresh", type=float, default=0.25)
+    parser.add_argument("--pose-thresh", type=float, default=0.25,
+                        help="pose score threshold (merged 模式下不生效：pose 有效性由 vis 判定)")
+    parser.add_argument("--merged", action="store_true",
+                        help="use merged single-tensor output [B, N, 6+3K] (skip postprocessor, "
+                             "in-graph geometric association)")
     parser.add_argument("--num-workers", type=int, default=2)
     main(parser.parse_args())

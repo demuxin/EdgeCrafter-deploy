@@ -16,6 +16,12 @@ ECDetPose:
   encoder: HybridEncoder
   det_decoder: ECTransformer
   pose_decoder: DETRTransformer
+  # 部署导出专用：推理时图内几何关联（关键点包围盒 vs 检测框 IoU 匹配），
+  # 输出单张量 [B, N, 6+3K] (cls, xyxy, conf, kpts[K,3])。零精度损失，
+  # 训练/评估配置不要开启。
+  merged_output: False
+  merge_iou_thresh: 0.45   # IoU 匹配阈值：低于该值的姿态不挂载到检测框
+  merge_det_thresh: 0.3    # 匹配前过滤低置信度检测框（防假阳性框抢 pose；框仍输出，仅不参与匹配）
 
 MultiTaskCriterion:
   det_weight: 1.0

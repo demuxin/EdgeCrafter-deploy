@@ -653,8 +653,9 @@ class ECTransformer(nn.Module):
         else:
             anchors = self.anchors
             valid_mask = self.valid_mask
-        if memory.shape[0] > 1:
-            anchors = anchors.repeat(memory.shape[0], 1, 1)
+        # 无条件 repeat：repeat(1) 为 no-op，消除数据相关的 batch 分支
+        # （否则 ONNX 导出时该分支被固化：--batch 2 导出后 runtime batch=3 会形状错乱）
+        anchors = anchors.repeat(memory.shape[0], 1, 1)
 
         # memory = torch.where(valid_mask, memory, 0)
         memory = valid_mask.to(memory.dtype) * memory

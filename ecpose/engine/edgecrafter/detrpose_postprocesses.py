@@ -35,7 +35,7 @@ class DETRPosePostProcessor(nn.Module):
         labels = topk_indexes % out_logits.shape[2]
         
         if self.deploy_mode:
-            keypoints = torch.gather(out_keypoints, 1, topk_keypoints[..., None, None].expand(1, num_select, self.num_body_points, 2))
+            keypoints = torch.gather(out_keypoints, 1, topk_keypoints[..., None, None].expand(-1, num_select, self.num_body_points, 2))
             keypoints = keypoints * target_sizes[:, None, None, :]
             return scores, labels, keypoints
 

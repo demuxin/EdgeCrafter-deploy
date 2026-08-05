@@ -1,7 +1,7 @@
 """
 EdgeCrafter detection + pose multi-task model.
 """
-
+import torch
 import torch.nn as nn
 
 from ..core import register

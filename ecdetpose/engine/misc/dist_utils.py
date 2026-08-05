@@ -25,7 +25,15 @@ from torch.utils.data import DistributedSampler
 from ..data import DataLoader
 
 
-def setup_distributed(print_rank: int=0, print_method: str='builtin', seed: int=None, ):
+_PROCESS_SEED = None
+
+
+def setup_distributed(
+    print_rank: int=0,
+    print_method: str='builtin',
+    seed: int=None,
+    deterministic: bool=True,
+):
     """
     env setup
     args:
@@ -56,7 +64,7 @@ def setup_distributed(print_rank: int=0, print_method: str='builtin', seed: int=
 
     setup_print(get_rank() == print_rank, method=print_method)
     if seed is not None:
-        setup_seed(seed)
+        setup_seed(seed, deterministic=deterministic)
 
     return enabled_dist
 
@@ -155,6 +163,25 @@ def de_model(model):
     return de_parallel(de_complie(model))
 
 
+def _seed_worker(worker_id: int):
+    """Synchronize every RNG used by stochastic dataset transforms in a worker."""
+    worker_seed = torch.initial_seed() % (2 ** 32)
+    random.seed(worker_seed)
+    np.random.seed(worker_seed)
+
+
+def configure_dataloader_seed(loader):
+    """Give each rank a reproducible, isolated DataLoader RNG stream."""
+    if _PROCESS_SEED is None:
+        return loader
+
+    generator = torch.Generator()
+    generator.manual_seed(_PROCESS_SEED)
+    loader.generator = generator
+    loader.worker_init_fn = _seed_worker
+    return loader
+
+
 def warp_loader(loader, shuffle=False):
     if is_dist_available_and_initialized():
         sampler = DistributedSampler(loader.dataset, shuffle=shuffle)
@@ -164,7 +191,9 @@ def warp_loader(loader, shuffle=False):
                             drop_last=loader.drop_last,
                             collate_fn=loader.collate_fn,
                             pin_memory=loader.pin_memory,
-                            num_workers=loader.num_workers)
+                            num_workers=loader.num_workers,
+                            worker_init_fn=loader.worker_init_fn,
+                            generator=loader.generator)
     return loader
 
 
@@ -243,11 +272,13 @@ def sync_time():
 
 
 
-def setup_seed(seed: int, deterministic=False):
+def setup_seed(seed: int, deterministic=True):
     """setup_seed for reproducibility
     torch.manual_seed(3407) is all you need. https://arxiv.org/abs/2109.08203
     """
+    global _PROCESS_SEED
     seed = seed + get_rank()
+    _PROCESS_SEED = seed
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -255,9 +286,33 @@ def setup_seed(seed: int, deterministic=False):
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
 
-    # memory will be large when setting deterministic to True
-    if torch.backends.cudnn.is_available() and deterministic:
+    if deterministic:
+        # Do not let cuDNN select algorithms from benchmark timing results.
+        torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.allow_tf32 = False
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.set_float32_matmul_precision("highest")
+
+        # PyTorch otherwise selects memory-efficient/Flash SDPA kernels whose
+        # backward passes are non-deterministic on CUDA.
+        if torch.cuda.is_available():
+            sdp_backend = torch.backends.cuda
+            if hasattr(sdp_backend, "enable_flash_sdp"):
+                sdp_backend.enable_flash_sdp(False)
+            if hasattr(sdp_backend, "enable_mem_efficient_sdp"):
+                sdp_backend.enable_mem_efficient_sdp(False)
+            if hasattr(sdp_backend, "enable_math_sdp"):
+                sdp_backend.enable_math_sdp(True)
+
+        # Some CUDA operations have no deterministic implementation. Warn instead
+        # of aborting so the current grid_sample-based architecture can still run.
+        torch.use_deterministic_algorithms(True, warn_only=True)
+
+    print(
+        f"Seeded rank {get_rank()} with seed={seed}; "
+        f"deterministic={'on' if deterministic else 'off'}."
+    )
 
 
 # for torch.compile

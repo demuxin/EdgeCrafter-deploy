@@ -174,6 +174,10 @@ class YAMLConfig(BaseConfig):
             _ = global_cfg[name].pop('total_batch_size')
         loader = create(name, global_cfg, batch_size=bs)
         loader.shuffle = self.yaml_cfg[name].get('shuffle', False)
+        # The loader may start several processes that use Python/NumPy RNGs for
+        # augmentation. Give those processes an explicit per-rank RNG stream.
+        from ..misc import dist_utils
+        dist_utils.configure_dataloader_seed(loader)
         return loader
 
     def reset_cfg(self):

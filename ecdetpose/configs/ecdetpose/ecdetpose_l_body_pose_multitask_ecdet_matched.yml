@@ -143,7 +143,9 @@ sync_bn: True
 # the pose denoising branch is absent on that rank, so DDP must track unused
 # parameters before reducing gradients.
 find_unused_parameters: True
-use_amp: True
+# FP32 makes small CUDA numerical differences less likely to amplify during
+# optimization. Re-enable with --use-amp when throughput is more important.
+use_amp: False
 use_ema: True
 ema:
   type: ModelEMA
@@ -152,4 +154,4 @@ ema:
   start: 0
 scaler:
   type: GradScaler
-  enabled: True
+  enabled: False

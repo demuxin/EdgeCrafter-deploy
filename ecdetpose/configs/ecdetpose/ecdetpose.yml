@@ -8,6 +8,9 @@ use_focal_loss: True
 remap_mscoco_category: True
 eval_spatial_size: [640, 640]
 
+# best.pth 选择权重：联合分数 S = Σ w_k × AP_k（两个任务共同决定最优模型）
+best_score_weights: {coco_eval_bbox: 0.6, coco_eval_keypoints: 0.4}
+
 ECDetPose:
   backbone: ViTAdapter
   encoder: HybridEncoder

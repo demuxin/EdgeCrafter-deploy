@@ -594,9 +594,25 @@ class DetPoseSolver(BaseSolver):
         start_time = time.time()
         start_epoch = self.last_epoch + 1
         scaler = GradScaler(enabled=bool(args.use_amp))
-        top1 = 0
-        best_stat = {"epoch": -1}
-        best_stat_print = best_stat.copy()
+
+        # best.pth 选择：联合分数 S = Σ w_k × AP_k（检测/姿态两个任务共同决定，
+        # 默认 bbox 0.6 / keypoints 0.4，可通过 best_score_weights 配置；
+        # 只对本次实际评估到的指标归一化，单任务场景退化为该任务 AP）。
+        _default_weights = {"coco_eval_bbox": 0.6, "coco_eval_keypoints": 0.4}
+        cfg_weights = getattr(args, "best_score_weights", None) or {}
+        best_weights = {k: float(v) for k, v in cfg_weights.items()} or dict(_default_weights)
+
+        def _joint_score(test_stats):
+            keys = [k for k in best_weights if k in test_stats and len(test_stats[k])]
+            if not keys:
+                return None
+            w_sum = sum(best_weights[k] for k in keys)
+            return sum(best_weights[k] * test_stats[k][0] for k in keys) / w_sum
+
+        best_score = -1.0
+        best_score_epoch = -1
+        best_metric = {}        # 各指标各自的最优值
+        best_metric_epoch = {}  # 各指标最优值所在 epoch
 
         if self.last_epoch > 0:
             module = self.ema.module if self.ema else self.model
@@ -609,10 +625,14 @@ class DetPoseSolver(BaseSolver):
                 self.device,
             )
             for k in test_stats:
-                best_stat["epoch"] = self.last_epoch
-                best_stat[k] = test_stats[k][0]
-                top1 = test_stats[k][0]
-                print(f"best_stat: {best_stat}")
+                best_metric[k] = test_stats[k][0]
+                best_metric_epoch[k] = self.last_epoch
+            score = _joint_score(test_stats)
+            if score is not None:
+                best_score = score
+                best_score_epoch = self.last_epoch
+            print(f"best_stat: {best_metric} (epochs={best_metric_epoch}, "
+                  f"joint_score={best_score:.4f} @ epoch {best_score_epoch})")
 
         for epoch in range(start_epoch, args.epochs):
             self.train_dataloader.set_epoch(epoch)
@@ -639,22 +659,21 @@ class DetPoseSolver(BaseSolver):
                 if self.writer and dist_utils.is_main_process():
                     for i, v in enumerate(test_stats[k]):
                         self.writer.add_scalar(f"Test/{k}_{i}", v, epoch)
+                v = test_stats[k][0]
+                if k not in best_metric or v > best_metric[k]:
+                    best_metric[k] = v
+                    best_metric_epoch[k] = epoch
 
-                if k in best_stat:
-                    best_stat["epoch"] = epoch if test_stats[k][0] > best_stat[k] else best_stat["epoch"]
-                    best_stat[k] = max(best_stat[k], test_stats[k][0])
-                else:
-                    best_stat["epoch"] = epoch
-                    best_stat[k] = test_stats[k][0]
+            # 联合分数（两个任务的 AP 共同决定）更新 best.pth
+            score = _joint_score(test_stats)
+            if score is not None and score > best_score:
+                best_score = score
+                best_score_epoch = epoch
+                if self.output_dir:
+                    dist_utils.save_on_master(self.state_dict(), self.output_dir / "best.pth")
 
-                if best_stat[k] > top1:
-                    best_stat_print["epoch"] = epoch
-                    top1 = best_stat[k]
-                    if self.output_dir:
-                        dist_utils.save_on_master(self.state_dict(), self.output_dir / "best.pth")
-
-                best_stat_print[k] = max(best_stat[k], top1)
-                print(f"best_stat: {best_stat_print}")
+            print(f"best_stat: {best_metric} (epochs={best_metric_epoch}, "
+                  f"joint_score={best_score:.4f} @ epoch {best_score_epoch})")
 
             if self.output_dir:
                 checkpoint_paths = [self.output_dir / "last.pth"]
@@ -666,6 +685,7 @@ class DetPoseSolver(BaseSolver):
             log_stats = {
                 **{f"train_{k}": v for k, v in train_stats.items()},
                 **{f"test_{k}": v for k, v in test_stats.items()},
+                **({"test_joint_score": score} if score is not None else {}),
                 "epoch": epoch,
                 "n_parameters": n_parameters,
             }

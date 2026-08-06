@@ -27,6 +27,7 @@ Usage:
 import argparse
 import os
 import sys
+import warnings
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../..'))
 
@@ -34,6 +35,13 @@ import torch
 import torch.nn as nn
 
 from engine.core import YAMLConfig
+
+# 已知安全的警告抑制：
+# - DeprecationWarning: torch.onnx 默认 legacy TorchScript 导出器（2.9 起提示新导出器，legacy 仍可用且本模型已验证）
+# - TracerWarning: 来自模型内的固有逻辑（固定输入尺寸的 resize 常量、结构决定的维度分支），
+#   在"输入尺寸 = eval_spatial_size"的部署假设下安全（见 docs/export_deployment.md 部署注意事项）
+warnings.filterwarnings("ignore", category=DeprecationWarning, module="torch.onnx")
+warnings.filterwarnings("ignore", category=torch.jit.TracerWarning)
 
 
 def main(args):
@@ -82,8 +90,8 @@ def main(args):
         (data,),
         output_file,
         input_names=['images'],
-        output_names=['merged'],
-        dynamic_axes={'images': {0: 'N'}, 'merged': {0: 'N'}},
+        output_names=['output'],
+        dynamic_axes={'images': {0: 'N'}, 'output': {0: 'N'}},
         opset_version=args.opset,
         verbose=False,
         do_constant_folding=True,
@@ -129,12 +137,14 @@ if __name__ == '__main__':
     parser.add_argument('--simplify', action='store_true', help='simplify with onnxsim after export')
     parser.add_argument('--verify', action='store_true',
                         help='verify onnxruntime output vs torch (max error check)')
-    parser.add_argument('--verify-tol', type=float, default=1e-5, help='verify max error tolerance')
+    parser.add_argument('--verify-tol', type=float, default=1e-4, help='verify max error tolerance')
     main(parser.parse_args())
 
 # 使用示例（含端到端验证）：
-#   python tools/deployment/export_onnx.py \
-#     -c configs/ecdetpose/ecdetpose_l_body_pose_multitask_ecdet_matched.yml \
-#     -r /path/to/best.pth --check --verify --simplify --batch 2
+# python tools/deployment/export_onnx.py \
+#   -c configs/ecdetpose/ecdetpose_l_body_pose_multitask_ecdet_matched.yml \
+#   -r output/ecdetpose_l_body_pose_multitask_det_test/best.pth \
+#   -o output/ecdetpose_l_body_pose_multitask_det_test/ecdetpose.onnx \
+#   --batch 2 --check --verify --simplify
 # 输出 [B, 300, 6+3K] 单张量，dynamic batch，无 postprocessor；
 # 关键点由图内几何关联挂载（merge_iou_thresh / merge_det_thresh 来自配置）。

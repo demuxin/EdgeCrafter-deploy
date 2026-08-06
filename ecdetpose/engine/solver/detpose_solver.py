@@ -631,8 +631,8 @@ class DetPoseSolver(BaseSolver):
             if score is not None:
                 best_score = score
                 best_score_epoch = self.last_epoch
-            print(f"best_stat: {best_metric} (epochs={best_metric_epoch}, "
-                  f"joint_score={best_score:.4f} @ epoch {best_score_epoch})")
+            print(f"best_stat: {best_metric}\nbest_epoch: {best_metric_epoch}\n"
+                  f"joint_score={best_score:.4f} @ epoch {best_score_epoch}")
 
         for epoch in range(start_epoch, args.epochs):
             self.train_dataloader.set_epoch(epoch)
@@ -672,8 +672,8 @@ class DetPoseSolver(BaseSolver):
                 if self.output_dir:
                     dist_utils.save_on_master(self.state_dict(), self.output_dir / "best.pth")
 
-            print(f"best_stat: {best_metric} (epochs={best_metric_epoch}, "
-                  f"joint_score={best_score:.4f} @ epoch {best_score_epoch})")
+            print(f"best_stat: {best_metric}\nbest_epoch: {best_metric_epoch}\n"
+                  f"joint_score={best_score:.4f} @ epoch {best_score_epoch}")
 
             if self.output_dir:
                 checkpoint_paths = [self.output_dir / "last.pth"]

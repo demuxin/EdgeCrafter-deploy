@@ -56,6 +56,7 @@ class PoseResult:
     label: int
     score: float
     keypoints: np.ndarray
+    det_pos: int = -1  # 关联的检测框在 det_results 中的位置；-1 = 未关联（merged 模式下由行索引填充）
 
 
 def _load_multitask_checkpoint(model, path):
@@ -366,7 +367,7 @@ if __name__ == "__main__":
     parser.add_argument("-c", "--config", default="/code/EdgeCrafter/ecdetpose/configs/ecdetpose/ecdetpose_l_coco.yml")
     parser.add_argument("-i", "--input", default="/code/EdgeCrafter/COCO_train2014_000000260482.jpg")
     parser.add_argument("-d", "--device", default="cuda:0")
-    parser.add_argument("--resume", help="fine-tuned multitask checkpoint")
+    parser.add_argument("-r", "--resume", help="fine-tuned multitask checkpoint")
     parser.add_argument("--det-resume", default="/code/EdgeCrafter/checkpoints/ecdet_l.pth")
     parser.add_argument("--pose-resume", default="/code/EdgeCrafter/checkpoints/ecpose_l.pth")
     parser.add_argument("--shared-init", choices=["det", "pose"], default="det")
@@ -378,3 +379,10 @@ if __name__ == "__main__":
                              "in-graph geometric association)")
     parser.add_argument("--num-workers", type=int, default=2)
     main(parser.parse_args())
+
+# cd /code/EdgeCrafter/ecdetpose
+# python tools/inference/torch_inf.py \
+#   -i tools/personcar.jpg \
+#   -c configs/ecdetpose/ecdetpose_l_body_pose_multitask_ecdet_matched.yml \
+#   -r output/ecdetpose_l_body_pose_multitask_det_test/best.pth \
+#   --merged

@@ -210,11 +210,13 @@ class DeformableTransformerDecoderLayer(nn.Module):
     def with_pos_embed(tensor, pos, training):
         if pos is not None:
             np = pos.shape[2]
-            # `tensor` is also consumed as the attention value. Updating its
-            # strided keypoint view in-place invalidates that saved autograd
-            # value during FP32 backward, so construct the positional query
-            # tensor without mutating the value tensor.
-            tensor = torch.cat((tensor[:, :, :-np], tensor[:, :, -np:] + pos), dim=2)
+            # if training:
+            #     x1, x2 = tensor.split([1, np], dim=2)
+            #     x2 = x2 + pos
+            #     tensor = torch.concat((x1, x2), dim=2)
+            # else:
+            #     tensor[:, :, -np:] += pos
+            tensor[:, :, -np:] += pos
         return tensor
     def forward_FFN(self, tgt):
         tgt2 = self.linear2(self.dropout2(self.activation(self.linear1(tgt))))

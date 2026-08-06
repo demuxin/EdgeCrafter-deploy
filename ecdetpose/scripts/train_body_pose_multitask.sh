@@ -10,15 +10,6 @@ DET_CKPT=${DET_CKPT:-${ROOT}/checkpoints/ecdet_l.pth}
 POSE_CKPT=${POSE_CKPT:-${ROOT}/checkpoints/ecpose_l.pth}
 GPUS=${GPUS:-8}
 
-# 随机种子
-SEED=${SEED:-0}
-
-# These variables must be present before Python imports torch. They constrain
-# CUDA library choices that otherwise depend on runtime benchmarking or TF32.
-export PYTHONHASHSEED="${SEED}"
-export CUBLAS_WORKSPACE_CONFIG="${CUBLAS_WORKSPACE_CONFIG:-:4096:8}"
-export NVIDIA_TF32_OVERRIDE=0
-
 # 参数判断
 case "${1:-train}" in
   train)
@@ -38,8 +29,6 @@ case "${1:-train}" in
         --det-tuning "${DET_CKPT}" \
         --pose-tuning "${POSE_CKPT}" \
         --shared-init det \
-        --seed "${SEED}" \
-        --deterministic \
         --output-dir "${OUTPUT_DIR}" \
         --summary-dir "${OUTPUT_DIR}/summary" \
         "$@"
@@ -50,8 +39,6 @@ case "${1:-train}" in
       --det-tuning "${DET_CKPT}" \
       --pose-tuning "${POSE_CKPT}" \
       --shared-init pose \
-      --seed "${SEED}" \
-      --deterministic \
       --output-dir "${OUTPUT_DIR}" \
       --summary-dir "${OUTPUT_DIR}/summary" \
       "$@"

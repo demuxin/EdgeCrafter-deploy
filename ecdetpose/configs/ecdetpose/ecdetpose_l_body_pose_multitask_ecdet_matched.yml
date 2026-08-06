@@ -20,6 +20,9 @@ evaluator:
 
 ECDetPose:
   pose_mask_key: pose_mask
+  # 有姿态标注的检测类别白名单（body_pose 7 个人体姿态类，人-未知/狗/遛狗无姿态标注)
+  # 训练时被 pose_mask 排除的类，推理时预测为这些类的 pose query 关键点输出全 0
+  kpt_class_ids: [0, 1, 2, 3, 4, 5, 6]
 
 MultiTaskCriterion:
   det_weight: 1.0

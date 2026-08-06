@@ -43,6 +43,8 @@ class ECDetPose(nn.Module):
         merged_output: bool = False,      # 部署导出专用：推理时返回单张量 [B, N, 6+3K]
         merge_iou_thresh: float = 0.45,   # 图内几何关联的 IoU 匹配阈值
         merge_det_thresh: float = 0.3,    # 匹配前过滤低置信度检测框的阈值（防假阳性抢 pose）
+        kpt_class_ids=None,  # 有姿态标注的检测类别白名单（tuple/list）；None = 不限制。
+
     ):
         super().__init__()
         self.backbone = backbone
@@ -54,6 +56,7 @@ class ECDetPose(nn.Module):
         self.merged_output = merged_output
         self.merge_iou_thresh = float(merge_iou_thresh)
         self.merge_det_thresh = float(merge_det_thresh)
+        self.kpt_class_ids = tuple(int(c) for c in kpt_class_ids) if kpt_class_ids else None
 
         if freeze_backbone:
             for p in self.backbone.parameters():
@@ -114,20 +117,24 @@ class ECDetPose(nn.Module):
             [x_c - 0.5 * w, y_c - 0.5 * h, x_c + 0.5 * w, y_c + 0.5 * h], dim=-1
         )
 
-        # 2) pose 分支：关键点统一 reshape + 关键点包围盒
+        # 2) pose 分支：关键点统一 reshape + pose 类别 + 关键点包围盒
         kpts = pose_out["pred_keypoints"].reshape(B, -1, K, 2)      # deploy/非 deploy 统一
         pose_conf = pose_out["pred_logits"].sigmoid().max(-1).values  # [B, 60]
+        pose_cls = pose_out["pred_logits"].sigmoid().argmax(dim=-1)  # [B, 60]
         kpt_min = kpts.min(dim=-2).values                           # [B, 60, 2]
         kpt_max = kpts.max(dim=-2).values
         kpt_bbox = torch.cat([kpt_min, kpt_max], dim=-1)            # [B, 60, 4] xyxy
 
         # 3) IoU 匹配：先按 conf 过滤低置信度检测框（防假阳性框抢走 pose），
-        #    再每个 pose → IoU 最大的 det 行；低于 IoU 阈值不挂载。
+        #    再要求【det 与 pose 类别一致】才可匹配（关键点只挂到两个分支一致认可的
+        #    姿态类别框上——人-未知/狗的框即使 IoU 高也不会被挂载），
+        #    最后每个 pose → IoU 最大的 det 行；低于 IoU 阈值不挂载。
         #    被过滤的框仍然输出（300 行格式不变），只是不参与匹配。
         matchable = det_conf >= self.merge_det_thresh               # [B, N]
+        cls_match = pose_cls[..., None] == det_cls[..., None, :]    # [B, 60, N]
         iou = self._box_iou(kpt_bbox, det_xyxy)                     # [B, 60, N]
         iou_masked = torch.where(
-            matchable.unsqueeze(1), iou, torch.full_like(iou, -1.0)
+            matchable.unsqueeze(1) & cls_match, iou, torch.full_like(iou, -1.0)
         )
         best_iou, best_det = iou_masked.max(dim=-1)                 # [B, 60]
         valid = best_iou >= self.merge_iou_thresh                   # [B, 60]
@@ -175,6 +182,18 @@ class ECDetPose(nn.Module):
             _pose_targets(targets, self.pose_mask_key) if self.training and targets is not None else targets,
             samples if self.training else None,
         )
+        if not self.training and self.kpt_class_ids:
+            # 无姿态标注的类别（如 人-未知/狗，训练时被 pose_mask 排除）：其 pose query
+            # 的关键点直接输出全 0——与训练监督语义一致，这类实例从未被姿态损失监督。
+            # 掩码动态 unsqueeze 到与 pred_keypoints 同维，兼容两种形状：
+            # 非 deploy [B, 60, K*2]（3 维）与 deploy [B, 60, K, 2]（4 维）。
+            pose_cls = pose_out["pred_logits"].sigmoid().argmax(dim=-1)          # [B, 60]
+            ids = torch.as_tensor(self.kpt_class_ids, device=pose_cls.device)
+            has_kpt = (pose_cls[..., None] == ids[None, None]).any(dim=-1)       # [B, 60]
+            mask = has_kpt.float()
+            while mask.dim() < pose_out["pred_keypoints"].dim():
+                mask = mask.unsqueeze(-1)                                        # 维度数由结构决定，trace 时恒定
+            pose_out["pred_keypoints"] = pose_out["pred_keypoints"] * mask
         if not self.training and self.merged_output:
             # 部署专用：图内几何关联的单张量输出（训练/评估配置不要开启）
             return self._merge_outputs(det_out, pose_out)

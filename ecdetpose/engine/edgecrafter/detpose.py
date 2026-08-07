@@ -133,8 +133,11 @@ class ECDetPose(nn.Module):
         matchable = det_conf >= self.merge_det_thresh               # [B, N]
         cls_match = pose_cls[..., None] == det_cls[..., None, :]    # [B, 60, N]
         iou = self._box_iou(kpt_bbox, det_xyxy)                     # [B, 60, N]
+        # 注意：bool 用 logical_and 而非 `&` —— opset 18 下 `&` 会导出为 ONNX BitwiseAnd，
+        # TensorRT 不支持 bool 类型输入，构建引擎报错；logical_and 导出为 And，语义等价。
         iou_masked = torch.where(
-            matchable.unsqueeze(1) & cls_match, iou, torch.full_like(iou, -1.0)
+            torch.logical_and(matchable.unsqueeze(1), cls_match),
+            iou, torch.full_like(iou, -1.0)
         )
         best_iou, best_det = iou_masked.max(dim=-1)                 # [B, 60]
         valid = best_iou >= self.merge_iou_thresh                   # [B, 60]
@@ -142,7 +145,7 @@ class ECDetPose(nn.Module):
         # 4) 冲突消解（确定性）：按 (det, conf 降序) 排序，每组 det 只保留首个（最高 conf）pose。
         #    无效 pose（低 IoU）的排序键加 1e9 罚项，保证排在组内最后，不抢占 is_first 槽位。
         order = torch.argsort(
-            best_det * 1000.0 - pose_conf + (~valid).float() * 1e9, dim=-1
+            best_det * 1000.0 - pose_conf + torch.logical_not(valid).float() * 1e9, dim=-1
         )
         det_sorted = torch.gather(best_det, 1, order)               # [B, 60]
         valid_sorted = torch.gather(valid, 1, order)
@@ -150,7 +153,8 @@ class ECDetPose(nn.Module):
             [torch.ones_like(det_sorted[:, :1]),
              det_sorted[:, 1:] != det_sorted[:, :-1]], dim=1
         )
-        winner = valid_sorted & is_first                            # [B, 60]
+        # bool 逻辑与（见上方注释：避免导出 BitwiseAnd，TRT 不支持 bool）
+        winner = torch.logical_and(valid_sorted, is_first)          # [B, 60]
 
         # 5) 挂载：winner 的关键点 + vis=1 → 对应 det 行（scatter_add，重复索引求和不冲突）。
         #    注意：kpts 需先按 order gather（winner/det_sorted 是排序后顺序），否则错位。

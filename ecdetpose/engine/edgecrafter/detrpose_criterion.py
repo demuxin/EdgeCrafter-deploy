@@ -228,6 +228,43 @@ class DETRPoseCriterion(nn.Module):
         losses['loss_oks'] = oks_loss.sum() / num_boxes
         return losses
 
+    def loss_keypoint_score(self, outputs, targets, indices, num_boxes, **kwargs):
+        """关节点质量分支损失：per-keypoint 的 OKS 软标签 + BCE。
+
+        目标：quality = exp(-d² / (2 * sigma² * area)) * valid —— 该关节点离真实位置
+        越近分数越高（比单纯学习可见性更适合作为"关键点置信度"）。
+        仅对匹配到的正样本（matched indices）计算；无质量头输出的层（如 encoder 两阶段、
+        pre head）返回空损失。
+        """
+        if "pred_keypoint_logits" not in outputs:
+            return {}
+        idx = self._get_src_permutation_idx(indices)
+        src_joint_logits = outputs["pred_keypoint_logits"][idx]   # [N, K]
+        if len(src_joint_logits) == 0:
+            return {'loss_keypoint_score': torch.zeros(1, device=src_joint_logits.device).squeeze()}
+
+        Z_pred = outputs["pred_keypoints"][idx]                   # [N, K*2]
+        targets_keypoints = torch.cat([t['keypoints'][i] for t, (_, i) in zip(targets, indices)], dim=0)
+        targets_area = torch.cat([t['area'][i] for t, (_, i) in zip(targets, indices)], dim=0)
+
+        Z_gt = targets_keypoints[:, 0:(self.num_body_points * 2)]
+        V_gt = targets_keypoints[:, (self.num_body_points * 2):]  # [N, K]
+        valid = V_gt > 0
+
+        # OKS 软标签（与 OKSLoss 相同的 sigma/方差尺度）
+        sigmas = self.oks.sigmas
+        variances = (torch.as_tensor(sigmas, device=src_joint_logits.device) * 2) ** 2  # [K]
+        pred_xy = Z_pred.reshape(-1, self.num_body_points, 2)
+        gt_xy = Z_gt.reshape(-1, self.num_body_points, 2)
+        dist2 = ((pred_xy - gt_xy) ** 2).sum(dim=-1)              # [N, K]
+        quality = torch.exp(-dist2 / (targets_area[:, None] * variances[None, :] * 2))
+        target_score = quality * valid.float()
+
+        loss = F.binary_cross_entropy_with_logits(
+            src_joint_logits, target_score, reduction="mean"
+        )
+        return {'loss_keypoint_score': loss}
+
     @torch.no_grad()
     def loss_matching_cost(self, outputs, targets, indices, num_boxes):
         cost_mean_dict = indices[1]
@@ -276,6 +313,7 @@ class DETRPoseCriterion(nn.Module):
         loss_map = {
             'labels': self.loss_labels,
             "keypoints":self.loss_keypoints,
+            "keypoint_score": self.loss_keypoint_score,
             "matching": self.loss_matching_cost,
             "vfl": self.loss_vfl,
             "mal": self.loss_mal,
@@ -351,8 +389,8 @@ class DETRPoseCriterion(nn.Module):
         t4_start = time.time()
         losses = {}
         for loss in self.losses:
-            indices_in = indices_go if loss in ["keypoints", "local"] else indices
-            num_boxes_in = num_boxes_go if loss in ["keypoints", "local"] else num_boxes
+            indices_in = indices_go if loss in ["keypoints", "local", "keypoint_score"] else indices
+            num_boxes_in = num_boxes_go if loss in ["keypoints", "local", "keypoint_score"] else num_boxes
             l_dict = self.get_loss(loss, outputs, targets, indices_in, num_boxes_in)
             l_dict = {k: l_dict[k] * self.weight_dict[k] for k in l_dict if k in self.weight_dict}
             losses.update(l_dict)
@@ -365,8 +403,8 @@ class DETRPoseCriterion(nn.Module):
             for i, aux_outputs in enumerate(outputs["aux_outputs"]):
                 aux_outputs["up"], aux_outputs["reg_scale"], aux_outputs["reg_max"] = outputs["up"], outputs["reg_scale"], outputs["reg_max"]
                 for loss in self.losses:
-                    indices_in = indices_go if loss in ["keypoints", "local"] else cached_indices[i]
-                    num_boxes_in = num_boxes_go if loss in ["keypoints", "local"] else num_boxes
+                    indices_in = indices_go if loss in ["keypoints", "local", "keypoint_score"] else cached_indices[i]
+                    num_boxes_in = num_boxes_go if loss in ["keypoints", "local", "keypoint_score"] else num_boxes
                     l_dict = self.get_loss(
                         loss, aux_outputs, targets, indices_in, num_boxes_in
                     )
@@ -387,8 +425,8 @@ class DETRPoseCriterion(nn.Module):
             t6_start = time.time()
             aux_outputs = outputs["aux_pre_outputs"]
             for loss in self.losses:
-                indices_in = indices_go if loss in ["keypoints", "local"] else cached_indices[-1]
-                num_boxes_in = num_boxes_go if loss in ["keypoints", "local"] else num_boxes
+                indices_in = indices_go if loss in ["keypoints", "local", "keypoint_score"] else cached_indices[-1]
+                num_boxes_in = num_boxes_go if loss in ["keypoints", "local", "keypoint_score"] else num_boxes
                 l_dict = self.get_loss(loss, aux_outputs, targets, indices_in, num_boxes_in)
 
                 l_dict = {
@@ -405,8 +443,8 @@ class DETRPoseCriterion(nn.Module):
             enc_targets = targets
             for i, aux_outputs in enumerate(outputs["aux_interm_outputs"]):
                 for loss in self.losses:
-                    indices_in = indices_go if loss == "keypoints" else cached_indices_enc[i]
-                    num_boxes_in = num_boxes_go if loss == "keypoints" else num_boxes
+                    indices_in = indices_go if loss in ["keypoints", "keypoint_score"] else cached_indices_enc[i]
+                    num_boxes_in = num_boxes_go if loss in ["keypoints", "keypoint_score"] else num_boxes
                     l_dict = self.get_loss(
                         loss, aux_outputs, enc_targets, indices_in, num_boxes_in
                     )

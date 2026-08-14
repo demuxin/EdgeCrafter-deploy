@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT=/code/EdgeCrafter
 CONFIG=${CONFIG:-${ROOT}/ecdetpose/configs/ecdetpose/ecdetpose_l_body_pose_multitask_ecdet_matched.yml}
-OUTPUT_DIR=${OUTPUT_DIR:-${ROOT}/ecdetpose/output/ecdetpose_l_body_pose_multitask_det}
+OUTPUT_DIR=${OUTPUT_DIR:-${ROOT}/ecdetpose/output/ecdetpose_l_body_pose_multitask_det_keys}
 # CONFIG=${CONFIG:-${ROOT}/ecdetpose/configs/ecdetpose/ecdetpose_l_face_detk_multitask_ecdet_matched.yml}
 # OUTPUT_DIR=${OUTPUT_DIR:-${ROOT}/ecdetpose/output/ecdetpose_l_face_detk_multitask_det_matched}
 DET_CKPT=${DET_CKPT:-${ROOT}/checkpoints/ecdet_l.pth}

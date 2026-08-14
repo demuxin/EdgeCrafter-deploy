@@ -96,13 +96,14 @@ class ECDetPose(nn.Module):
 
         每行（以 det 的 N=300 个 query 为基准）：
             [0] 类别 id（float），[1:5] 框 xyxy（归一化），[5] 置信度，
-            [6:6+3K] 关键点 K × (x, y, vis)（归一化，未匹配到框的行 vis=0）。
+            [6:6+3K] 关键点 K × (x, y, conf)（归一化；conf = 实例分数 × 关节点质量，
+            由关节点质量分支输出；未匹配到框的行 conf=0）。
 
         关联方式（零精度损失：推理路径完全不变，仅输出时做几何匹配）：
             关键点包围盒 [B, 60, 4] vs 检测框 [B, 300, 4] → IoU 矩阵
             → 每个 pose 匹配 IoU 最大的 det 行（低于 merge_iou_thresh 不挂载）
             → 冲突消解：按 (det, conf 降序) 排序，每组 det 只保留最高 conf 的 pose
-            → scatter 挂载关键点 + vis=1
+            → scatter 挂载关键点 + per-keypoint 置信度
             行序按 det 置信度降序重排（图内 topk，输出顺序确定）。
         全链路纯算子（max/min/unbind/argsort/gather/scatter_add/topk），ONNX 可导出。
         """
@@ -156,9 +157,20 @@ class ECDetPose(nn.Module):
         # bool 逻辑与（见上方注释：避免导出 BitwiseAnd，TRT 不支持 bool）
         winner = torch.logical_and(valid_sorted, is_first)          # [B, 60]
 
-        # 5) 挂载：winner 的关键点 + vis=1 → 对应 det 行（scatter_add，重复索引求和不冲突）。
-        #    注意：kpts 需先按 order gather（winner/det_sorted 是排序后顺序），否则错位。
-        kpts_flat = torch.cat([kpts, torch.ones_like(kpts[..., :1])], dim=-1).flatten(-2)  # [B, 60, K*3]
+        # 5) per-keypoint 置信度：关节点质量分支（pred_keypoint_logits → sigmoid），
+        #    与实例分数组合（文档建议：最终关节点分数 = 实例分数 × 关节点质量）。
+        #    旧 checkpoint（无质量分支）回退为全 1。
+        joint_logits = pose_out.get("pred_keypoint_logits")
+        if joint_logits is not None:
+            joint_conf = joint_logits.sigmoid()                    # [B, 60, K]
+            kpt_conf = pose_conf[..., None] * joint_conf           # [B, 60, K]
+        else:
+            kpt_conf = torch.ones_like(kpts[..., 0])               # [B, 60, K] 回退
+
+        # 6) 挂载：winner 的关键点 + per-keypoint 置信度 → 对应 det 行
+        #    （scatter_add，重复索引求和不冲突）。注意：kpts 需先按 order gather
+        #    （winner/det_sorted 是排序后顺序），否则错位。
+        kpts_flat = torch.cat([kpts, kpt_conf.unsqueeze(-1)], dim=-1).flatten(-2)  # [B, 60, K*3]
         kpts_sorted = torch.gather(
             kpts_flat, 1, order.unsqueeze(-1).expand(-1, -1, kpts_flat.shape[-1])
         )
@@ -169,7 +181,7 @@ class ECDetPose(nn.Module):
             kpts_sorted * winner.unsqueeze(-1).float(),
         )
 
-        # 6) 行序按 det 置信度降序（图内 topk + gather，输出顺序确定）
+        # 7) 行序按 det 置信度降序（图内 topk + gather，输出顺序确定）
         merged = torch.cat(
             [det_cls.unsqueeze(-1), det_xyxy, det_conf.unsqueeze(-1), kpts_det], dim=-1
         )

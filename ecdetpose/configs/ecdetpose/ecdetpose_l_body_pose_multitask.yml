@@ -44,9 +44,9 @@ MultiTaskCriterion:
   pose_criterion:
     type: DETRPoseCriterion
     num_classes: 10
-    weight_dict: {loss_vfl: 2.0, loss_keypoints: 10.0, loss_oks: 4.0}
+    weight_dict: {loss_vfl: 2.0, loss_keypoints: 10.0, loss_oks: 4.0, loss_keypoint_score: 1.0}
     focal_alpha: 0.25
-    losses: ['vfl', 'keypoints']
+    losses: ['vfl', 'keypoints', 'keypoint_score']
     matcher:
       type: DETRPoseHungarianMatcher
       cost_class: 2.0

@@ -326,6 +326,7 @@ class TransformerDecoder(nn.Module):
                 pose_head,
                 class_head,
                 lqe_head,
+                joint_score_head,
                 # feature map
                 feat_lqe,
                 # new arguments
@@ -334,7 +335,7 @@ class TransformerDecoder(nn.Module):
                 reg_scale,
                 reg_max,
                 project,
-                # attention 
+                # attention
                 attn_mask=None,
                 # for memory
                 spatial_shapes: Optional[Tensor] = None,
@@ -350,6 +351,7 @@ class TransformerDecoder(nn.Module):
         dec_out_logits = []
         dec_out_refs = []
         dec_out_pred_corners = []
+        dec_out_joint_logits = []
 
         for layer_id, layer in enumerate(self.layers):
             refpoint_pose_input = refpoint_pose[:, :, None] 
@@ -394,6 +396,10 @@ class TransformerDecoder(nn.Module):
                 dec_out_poses.append(refpoint_pose_without_center)
                 dec_out_pred_corners.append(pred_corners)
                 dec_out_refs.append(ref_pose_initial)
+                # 关节点质量分支：output_pose [B, Q, K, D] → 每点质量 logits [B, Q, K]
+                dec_out_joint_logits.append(
+                    joint_score_head[layer_id](output_pose).squeeze(-1)
+                )
 
                 if (not self.training) and (not eval_aux):
                     break
@@ -407,12 +413,13 @@ class TransformerDecoder(nn.Module):
                 output_pose_detach = output_pose
 
         return (
-            torch.stack(dec_out_poses), 
+            torch.stack(dec_out_poses),
             torch.stack(dec_out_logits),
             torch.stack(dec_out_pred_corners),
             torch.stack(dec_out_refs),
             pre_poses,
-            pre_scores,            
+            pre_scores,
+            torch.stack(dec_out_joint_logits),
         )
 
 @register()
@@ -529,6 +536,14 @@ class DETRTransformer(nn.Module):
         self.lqe_embed = nn.ModuleList(lqe_embed_layerlist)
         self.pre_pose_embed = _pre_point_embed
         self.integral = Integral(reg_max)
+
+        # 关节点质量分支：每个 decoder 层一个 Linear，在 output_pose（[B, Q, K, D]，
+        # 每个关节点对应的特征）上预测 per-keypoint 质量 logits [B, Q, K]。
+        # 训练时用 OKS 软标签做 BCE 监督（loss_keypoint_score），输出即真实的逐点置信度。
+        _joint_score_embed = nn.Linear(hidden_dim, 1)
+        self.joint_score_embed = nn.ModuleList([
+            copy.deepcopy(_joint_score_embed) for _ in range(num_decoder_layers)
+        ])
 
         self.up = nn.Parameter(torch.tensor([1/2]), requires_grad=False)
         self.reg_max = reg_max
@@ -709,21 +724,23 @@ class DETRTransformer(nn.Module):
             project = self.project
 
         (
-            out_poses, 
-            out_logits, 
-            out_corners, 
-            out_references, 
+            out_poses,
+            out_logits,
+            out_corners,
+            out_references,
             out_pre_poses,
-            out_pre_scores,) = self.decoder(
+            out_pre_scores,
+            out_joint_logits,) = self.decoder(
                 tgt=tgt_pose,
-                memory=value,  
-                refpoints_sigmoid=refpoint_pose_sigmoid, 
+                memory=value,
+                refpoints_sigmoid=refpoint_pose_sigmoid,
                 spatial_shapes=spatial_shapes,
                 attn_mask=attn_mask,
                 pre_pose_head=self.pre_pose_embed,
                 pose_head=self.pose_embed,
                 class_head=self.class_embed,
                 lqe_head=self.lqe_embed,
+                joint_score_head=self.joint_score_embed,
                 feat_lqe=feats[0],
                 # new arguments
                 up=self.up,
@@ -751,16 +768,21 @@ class DETRTransformer(nn.Module):
             dn_out_corners, out_corners = torch.split(out_corners, [dn_meta['pad_size'], self.num_queries], dim=2)
             dn_out_refs, out_refs = torch.split(out_references, [dn_meta['pad_size'], self.num_queries], dim=2)
 
+            dn_out_joint, out_joint = torch.split(out_joint_logits, [dn_meta['pad_size'], self.num_queries], dim=2)
+
             dn_out_pre_poses, out_pre_poses = torch.split(out_pre_poses,[dn_meta['pad_size'], self.num_queries], dim=1)
             dn_out_pre_scores, out_pre_scores = torch.split(out_pre_scores, [dn_meta['pad_size'], self.num_queries], dim=1)
         else:
             out_refs = out_references
+            out_joint = out_joint_logits
 
-        out = {'pred_logits': out_logits[-1], 'pred_keypoints': out_poses[-1]}
+        out = {'pred_logits': out_logits[-1], 'pred_keypoints': out_poses[-1],
+               'pred_keypoint_logits': out_joint[-1]}
         if self.eval_aux:
             out['aux_outputs'] = self._set_aux_eval_outputs(
-                out_logits[:-1], 
+                out_logits[:-1],
                 out_poses[:-1],
+                out_joint[:-1],
                 )
 
         if self.training and self.aux_loss:
@@ -773,25 +795,29 @@ class DETRTransformer(nn.Module):
                 })
 
             out['aux_outputs'] = self._set_aux_loss2(
-                out_logits[:-1], 
+                out_logits[:-1],
                 out_poses[:-1],
                 out_corners[:-1],
                 out_refs[:-1],
+                out_joint[:-1],
                 out_corners[-1],
                 out_logits[-1],
+                out_joint[-1],
                 )
             # prepare intermediate outputs
             out['aux_interm_outputs'] = [{'pred_logits': interm_class, 'pred_keypoints': enc_outputs_pose_coord[:, :, 1:].flatten(-2)}]
             out['aux_pre_outputs'] =  {'pred_logits': out_pre_scores, 'pred_keypoints': out_pre_poses}
-            
+
             if dn_meta is not None:
                 out['dn_aux_outputs'] = self._set_aux_loss2(
-                    dn_out_logits, 
-                    dn_out_poses, 
-                    dn_out_corners, 
-                    dn_out_refs, 
-                    dn_out_corners[-1], 
-                    dn_out_logits[-1]
+                    dn_out_logits,
+                    dn_out_poses,
+                    dn_out_corners,
+                    dn_out_refs,
+                    dn_out_joint,
+                    dn_out_corners[-1],
+                    dn_out_logits[-1],
+                    dn_out_joint[-1],
                     )
                 out['dn_aux_pre_outputs'] =  {'pred_logits': dn_out_pre_scores, 'pred_keypoints': dn_out_pre_poses}
                 out['dn_meta'] = dn_meta
@@ -813,34 +839,58 @@ class DETRTransformer(nn.Module):
         outputs_keypoints,
         outputs_corners,
         outputs_ref,
+        outputs_joint=None,
         teacher_corners=None,
         teacher_logits=None,
+        teacher_joint=None,
     ):
         # this is a workaround to make torchscript happy, as torchscript
         # doesn't support dictionary with non-homogeneous values, such
         # as a dict having both a Tensor and a list.
+        if outputs_joint is None:
+            return [
+                {
+                    "pred_logits": a,
+                    "pred_keypoints": b,
+                    "pred_corners": c,
+                    "ref_points": d,
+                    "teacher_corners": teacher_corners,
+                    "teacher_logits": teacher_logits,
+                }
+                for a, b, c, d in zip(outputs_class, outputs_keypoints, outputs_corners, outputs_ref)
+            ]
         return [
             {
                 "pred_logits": a,
                 "pred_keypoints": b,
                 "pred_corners": c,
                 "ref_points": d,
+                "pred_keypoint_logits": j,
                 "teacher_corners": teacher_corners,
                 "teacher_logits": teacher_logits,
             }
-            for a, b, c, d in zip(outputs_class, outputs_keypoints, outputs_corners, outputs_ref)
+            for a, b, c, d, j in zip(outputs_class, outputs_keypoints, outputs_corners, outputs_ref, outputs_joint)
         ]
 
     @torch.jit.unused
-    def _set_aux_eval_outputs(self, outputs_class, outputs_keypoints):
+    def _set_aux_eval_outputs(self, outputs_class, outputs_keypoints, outputs_joint=None):
         """
         Construct intermediate outputs for evaluation visualization or per-layer analysis.
         Only keeps logits and keypoints (no training-related data).
         """
+        if outputs_joint is None:
+            return [
+                {
+                    "pred_logits": cls,
+                    "pred_keypoints": kpt
+                }
+                for cls, kpt in zip(outputs_class, outputs_keypoints)
+            ]
         return [
             {
                 "pred_logits": cls,
-                "pred_keypoints": kpt
+                "pred_keypoints": kpt,
+                "pred_keypoint_logits": joint
             }
-            for cls, kpt in zip(outputs_class, outputs_keypoints)
+            for cls, kpt, joint in zip(outputs_class, outputs_keypoints, outputs_joint)
         ]

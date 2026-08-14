@@ -135,6 +135,10 @@ class ECDetPoseInferencer:
 
     def _infer_merged(self, merged, image_size):
         """merged: [1, N, 6+3K] 单张量（图内几何关联）；行 = det query，含 cls/xyxy/conf/kpts(x,y,vis)。"""
+
+        # 关键点置信度阈值：低于此值的关键点置为 (-1, -1, 0)
+        _KPT_CONF_MIN = 0.
+
         w, h = image_size
         K = (merged.shape[-1] - 6) // 3
         row = merged[0].detach().cpu()  # [N, 6+3K]
@@ -145,6 +149,10 @@ class ECDetPoseInferencer:
             det_results.append(DetResult(label=int(r[0].item()), score=float(r[5].item()), box=box))
             kpts = r[6:].reshape(K, 3).numpy()
             kpts[:, :2] *= np.array([w, h])                          # 归一化 → 绝对坐标
+            # 关键点置信度过滤
+            low_conf = kpts[:, 2] < _KPT_CONF_MIN
+            kpts[low_conf, :2] = -1.0
+            kpts[low_conf, 2] = 0.0
             if (kpts[:, 2] > 0).any():                               # 该行有真实关键点
                 pose_results.append(PoseResult(label=int(r[0].item()), score=float(r[5].item()),
                                                keypoints=kpts, det_pos=i))
@@ -219,7 +227,7 @@ def draw_to_numpy(image, det_results, pose_results):
         x2, y2 = min(w - 1, x2), min(h - 1, y2)
         color = (0, 180, 255)
         cv2.rectangle(im_np, (x1, y1), (x2, y2), color, box_thickness)
-        text = f"det:{res.label} {res.score:.2f}"
+        text = f"{res.label}, {res.score:.2f}"
         cv2.putText(im_np, text, (x1, max(18, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, font_scale, color, text_thickness, cv2.LINE_AA)
 
     for res in pose_results:
@@ -384,5 +392,5 @@ if __name__ == "__main__":
 # python tools/inference/torch_inf.py \
 #   -i tools/personcar.jpg \
 #   -c configs/ecdetpose/ecdetpose_l_body_pose_multitask_ecdet_matched.yml \
-#   -r output/ecdetpose_l_body_pose_multitask_det_test/best.pth \
+#   -r output/ecdetpose_l_body_pose_multitask_det_keys/best.pth \
 #   --merged

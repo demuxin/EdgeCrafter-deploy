@@ -20,8 +20,8 @@ ECDetPose:
   # 输出单张量 [B, N, 6+3K] (cls, xyxy, conf, kpts[K,3])。零精度损失，
   # 训练/评估配置不要开启。
   merged_output: False
-  merge_iou_thresh: 0.45   # IoU 匹配阈值：低于该值的姿态不挂载到检测框
-  merge_det_thresh: 0.3    # 匹配前过滤低置信度检测框（防假阳性框抢 pose；框仍输出，仅不参与匹配）
+  merge_iou_thresh: 0.25    # IoU 匹配阈值：低于该值的姿态不挂载到检测框
+  merge_det_thresh: 0.25    # 匹配前过滤低置信度检测框（防假阳性框抢 pose；框仍输出，仅不参与匹配 pose）
 
 MultiTaskCriterion:
   det_weight: 1.0
@@ -41,9 +41,9 @@ MultiTaskCriterion:
   pose_criterion:
     type: DETRPoseCriterion
     num_classes: 2
-    weight_dict: {loss_vfl: 2.0, loss_keypoints: 10.0, loss_oks: 4.0}
+    weight_dict: {loss_vfl: 2.0, loss_keypoints: 10.0, loss_oks: 4.0, loss_keypoint_score: 1.0}
     focal_alpha: 0.25
-    losses: ['vfl', 'keypoints']
+    losses: ['vfl', 'keypoints', 'keypoint_score']
     matcher:
       type: DETRPoseHungarianMatcher
       cost_class: 2.0

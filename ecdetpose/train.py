@@ -61,3 +61,8 @@ if __name__ == "__main__":
     parser.add_argument("--print-rank", type=int, default=0)
     parser.add_argument("--local-rank", type=int)
     main(parser.parse_args())
+
+
+# 测试训练好的模型
+# python train.py -c configs/ecdetpose/ecdetpose_l_body_pose_multitask_ecdet_matched.yml \
+# -r output/ecdetpose_l_body_pose_multitask_det_keys/best.pth --test-only

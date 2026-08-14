@@ -143,8 +143,8 @@ if __name__ == '__main__':
 # 使用示例（含端到端验证）：
 # python tools/deployment/export_onnx.py \
 #   -c configs/ecdetpose/ecdetpose_l_body_pose_multitask_ecdet_matched.yml \
-#   -r output/ecdetpose_l_body_pose_multitask_det_test/best.pth \
-#   -o output/ecdetpose_l_body_pose_multitask_det_test/ecdetpose.onnx \
+#   -r output/ecdetpose_l_body_pose_multitask_det_keys/best.pth \
+#   -o output/ecdetpose_l_body_pose_multitask_det_keys/ecdetpose.onnx \
 #   --batch 2 --check --verify --simplify
 # 输出 [B, 300, 6+3K] 单张量，dynamic batch，无 postprocessor；
 # 关键点由图内几何关联挂载（merge_iou_thresh / merge_det_thresh 来自配置）。

@@ -6,6 +6,18 @@ import torch.nn as nn
 
 from ..core import register
 
+# 关键点置信度锐化指数：
+# merged 输出第 3 列 conf = (实例分数 × 关节质量) ^ p，p>1 拉大可信与不可信关键点的置信度，p=1 保持现状
+# 变换后不再是校准概率，阈值需按实际分布重新标定（如 p=3 时阈值取 ~0.7）。
+_KPT_CONF_POWER = 3.0
+
+# 类别一致性检查手动开关：
+#   True  = 要求 det 与 pose 预测类别相同才挂载关键点（防止"人-未知/狗"等无姿态类别框
+#           误挂关键点；但 det/pose 对同一人姿态类别预测不一致时会漏挂）
+#   False = 不做类别相等检查，但 det 与 pose 类别都必须在 kpt_class_ids 白名单内
+#           才允许挂载（无姿态类别仍不会挂关键点；det/pose 姿态分类不一致时允许挂载，解决漏挂问题）
+_MERGE_CLS_CONSISTENCY = False
+
 __all__ = ["ECDetPose"]
 
 
@@ -41,10 +53,9 @@ class ECDetPose(nn.Module):
         freeze_encoder: bool = False,
         freeze_pose_decoder: bool = False,
         merged_output: bool = False,      # 部署导出专用：推理时返回单张量 [B, N, 6+3K]
-        merge_iou_thresh: float = 0.45,   # 图内几何关联的 IoU 匹配阈值
-        merge_det_thresh: float = 0.3,    # 匹配前过滤低置信度检测框的阈值（防假阳性抢 pose）
+        merge_iou_thresh: float = 0.25,   # 图内几何关联的 IoU 匹配阈值
+        merge_det_thresh: float = 0.25,   # 匹配前过滤低置信度检测框的阈值（防假阳性抢 pose）
         kpt_class_ids=None,  # 有姿态标注的检测类别白名单（tuple/list）；None = 不限制。
-
     ):
         super().__init__()
         self.backbone = backbone
@@ -127,19 +138,36 @@ class ECDetPose(nn.Module):
         kpt_bbox = torch.cat([kpt_min, kpt_max], dim=-1)            # [B, 60, 4] xyxy
 
         # 3) IoU 匹配：先按 conf 过滤低置信度检测框（防假阳性框抢走 pose），
-        #    再要求【det 与 pose 类别一致】才可匹配（关键点只挂到两个分支一致认可的
-        #    姿态类别框上——人-未知/狗的框即使 IoU 高也不会被挂载），
+        #    可选要求【det 与 pose 类别一致】才可匹配（_MERGE_CLS_CONSISTENCY 手动开关）
         #    最后每个 pose → IoU 最大的 det 行；低于 IoU 阈值不挂载。
         #    被过滤的框仍然输出（300 行格式不变），只是不参与匹配。
         matchable = det_conf >= self.merge_det_thresh               # [B, N]
-        cls_match = pose_cls[..., None] == det_cls[..., None, :]    # [B, 60, N]
         iou = self._box_iou(kpt_bbox, det_xyxy)                     # [B, 60, N]
         # 注意：bool 用 logical_and 而非 `&` —— opset 18 下 `&` 会导出为 ONNX BitwiseAnd，
         # TensorRT 不支持 bool 类型输入，构建引擎报错；logical_and 导出为 And，语义等价。
-        iou_masked = torch.where(
-            torch.logical_and(matchable.unsqueeze(1), cls_match),
-            iou, torch.full_like(iou, -1.0)
-        )
+        if _MERGE_CLS_CONSISTENCY:
+            cls_match = pose_cls[..., None] == det_cls[..., None, :]    # [B, 60, N]
+            iou_masked = torch.where(
+                torch.logical_and(matchable.unsqueeze(1), cls_match),
+                iou, torch.full_like(iou, -1.0)
+            )
+        else:
+            # 不做类别相等检查，但 det 与 pose 都必须在姿态白名单（kpt_class_ids）内
+            # 才允许挂载——无姿态类别（人-未知/狗）仍不会挂关键点。
+            if self.kpt_class_ids:
+                ids = torch.as_tensor(self.kpt_class_ids, device=det_cls.device)
+                det_ok = (det_cls[..., None] == ids[None, None]).any(dim=-1)     # [B, N]
+                pose_ok = (pose_cls[..., None] == ids[None, None]).any(dim=-1)   # [B, 60]
+                cls_match = torch.logical_and(pose_ok[..., None], det_ok[..., None, :])  # [B, 60, N]
+                iou_masked = torch.where(
+                    torch.logical_and(matchable.unsqueeze(1), cls_match),
+                    iou, torch.full_like(iou, -1.0)
+                )
+            else:
+                iou_masked = torch.where(
+                    matchable.unsqueeze(1), iou, torch.full_like(iou, -1.0)
+                )
+
         best_iou, best_det = iou_masked.max(dim=-1)                 # [B, 60]
         valid = best_iou >= self.merge_iou_thresh                   # [B, 60]
 
@@ -164,6 +192,7 @@ class ECDetPose(nn.Module):
         if joint_logits is not None:
             joint_conf = joint_logits.sigmoid()                    # [B, 60, K]
             kpt_conf = pose_conf[..., None] * joint_conf           # [B, 60, K]
+            kpt_conf = kpt_conf ** _KPT_CONF_POWER
         else:
             kpt_conf = torch.ones_like(kpts[..., 0])               # [B, 60, K] 回退
 
@@ -181,9 +210,29 @@ class ECDetPose(nn.Module):
             kpts_sorted * winner.unsqueeze(-1).float(),
         )
 
-        # 7) 行序按 det 置信度降序（图内 topk + gather，输出顺序确定）
+        # 6b) 同步挂载 pose 类别 + 挂载掩码。
+        #     每组 det 至多一个 winner（冲突消解），scatter_add 求和无冲突。
+        kpt_mask_det = torch.zeros(B, N, device=kpts.device)
+        kpt_mask_det.scatter_add_(1, pos, winner.float())           # [B, N] 挂了关键点的行=1
+        pose_cls_sorted = torch.gather(pose_cls, 1, order)
+        pose_cls_det = torch.zeros(B, N, dtype=torch.long, device=pose_cls.device)
+        pose_cls_det.scatter_add_(1, pos, pose_cls_sorted * winner.long())  # [B, N] 未挂载行=0
+
+        # 7) 类别选择：仅当行挂了关键点、且 det/pose 类别均为姿态类且不一致时，
+        #    类别取 pose 分支的（姿态分类以 pose 为准）；其余（含未挂载行）保持 det 类别。
+        has_kpt_row = kpt_mask_det > 0                              # [B, N]
+        if self.kpt_class_ids:
+            ids = torch.as_tensor(self.kpt_class_ids, device=det_cls.device)
+            det_is_kpt = (det_cls[..., None] == ids[None, None]).any(dim=-1)       # [B, N]
+            pose_is_kpt = (pose_cls_det[..., None] == ids[None, None]).any(dim=-1)
+            use_pose_cls = has_kpt_row & det_is_kpt & pose_is_kpt & (det_cls != pose_cls_det)
+        else:
+            use_pose_cls = has_kpt_row & (det_cls != pose_cls_det)
+        merged_cls = torch.where(use_pose_cls, pose_cls_det, det_cls)   # [B, N]
+
+        # 8) 行序按 det 置信度降序（图内 topk + gather，输出顺序确定）
         merged = torch.cat(
-            [det_cls.unsqueeze(-1), det_xyxy, det_conf.unsqueeze(-1), kpts_det], dim=-1
+            [merged_cls.unsqueeze(-1), det_xyxy, det_conf.unsqueeze(-1), kpts_det], dim=-1
         )
         _, sort_idx = torch.topk(det_conf, k=N, dim=-1)
         return torch.gather(merged, 1, sort_idx.unsqueeze(-1).expand(-1, -1, merged.shape[-1]))
